@@ -1,0 +1,153 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --background: #FAF5EE;
+    --card: #F5EBDD;
+    --border: #E4D3B0;
+    --text: #2B1A14;
+    --muted: #7A6656;
+    --wine-dark: #4A1020;
+    --wine: #6B1A2F;
+    --wine-hover: #551325;
+    --gold: #C9A24B;
+    --gold-light: #E3C77E;
+    --success: #2F7D4F;
+    --success-bg: #E7F3EA;
+    --warning: #B7791F;
+    --warning-bg: #FFF4DC;
+    --error: #B3261E;
+  }
+
+  .dark {
+    --background: #1B1112;
+    --card: #2A1A1C;
+    --border: #4A2E33;
+    --text: #F5EBDD;
+    --muted: #CBB6A5;
+    --wine-dark: #380C16;
+    --wine: #8A2A42;
+    --wine-hover: #A13350;
+    --gold: #D8B159;
+    --gold-light: #EED79D;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--text);
+    font-family: 'Inter', system-ui, sans-serif;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-serif {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
+}
+
+/* High-contrast Dark Mode overrides for existing handloom palette utility classes */
+.dark .bg-white {
+  background-color: #2A1A1C;
+}
+
+.dark .bg-\[\#FAF5EE\] {
+  background-color: #1F1416;
+}
+
+.dark .bg-\[\#F5EBDD\] {
+  background-color: #2A1A1C;
+}
+
+.dark .bg-\[\#FAF0E1\] {
+  background-color: #301E20;
+}
+
+.dark .border-\[\#E4D3B0\],
+.dark .border-\[\#D4C3A3\],
+.dark .border-\[\#EFE3CB\] {
+  border-color: #4A2E33;
+}
+
+.dark .text-\[\#4A1020\] {
+  color: #F5EBDD;
+}
+
+.dark .text-\[\#2B1A14\],
+.dark .text-\[\#4A3B31\],
+.dark .text-\[\#5B4535\] {
+  color: #EADCCA;
+}
+
+.dark .text-\[\#7A6656\] {
+  color: #CBB6A5;
+}
+
+.dark .text-\[\#6B1A2F\] {
+  color: #F0C7D0;
+}
+
+.dark input:not([type='range']):not([type='color']):not([type='checkbox']),
+.dark textarea,
+.dark select {
+  background-color: #221416;
+  color: #F5EBDD;
+  border-color: #5C3A40;
+}
+
+.dark header select,
+.dark footer input {
+  background-color: #380C16;
+  color: #FAF5EE;
+}
+
+/* Keep solid dark-readable More dropdown menu */
+.dark .more-dropdown {
+  background-color: #2A1A1C;
+  border-color: #C9A24B;
+}
+
+.dark .more-dropdown button {
+  color: #F5EBDD;
+}
+
+.dark .more-dropdown button:hover {
+  background-color: #3E2428;
+  color: #E3C77E;
+}
+
+/* Keep gold-gradient buttons dark maroon text even in dark mode */
+.dark .bg-gradient-to-r.from-\[\#C9A24B\] {
+  color: #380C16;
+}
+
+/* Custom Temple Border Pattern & Ornaments */
+.temple-border-top {
+  background-image: radial-gradient(circle at 10px 0, transparent 8px, #C9A24B 9px, #C9A24B 10px, transparent 11px);
+  background-size: 20px 10px;
+}
+
+/* Prevent accidental horizontal scroll on mobile */
+html, body, #root {
+  max-width: 100vw;
+  overflow-x: clip;
+}
+
+/* Custom scrollbars for gallery strip */
+::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(228, 211, 176, 0.3);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #C9A24B;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #8A2A42;
+}

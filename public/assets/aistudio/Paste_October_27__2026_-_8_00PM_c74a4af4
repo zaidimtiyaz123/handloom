@@ -1,0 +1,729 @@
+# MASTER BUILD PROMPT — DIGITAL HANDLOOM DESIGN NETWORK
+
+## Project identity
+
+Build a complete, responsive, production-oriented web application named **Digital Handloom Design Network**.
+
+Tagline: **Traditional Weaves | Modern Technology | Your Style**
+
+Project purpose: Enable Indian handloom artisans, saree designers, cooperatives and customers to create digital saree designs, experiment with fabric colours, preserve regional textile traditions, collaborate on designs, and explore a handloom marketplace.
+
+Use the five supplied UI mockups as the visual reference. Reproduce their wine-maroon and gold branding, cream backgrounds, saree image viewer, three-column workspace, colour palette, thumbnail gallery and refined Indian textile aesthetic. Improve their responsive behaviour, accessibility and functionality.
+
+Do not stop at a landing page or a static mockup. Implement a working application with functional controls, real state management, persistent local storage, server-side AI integration, error handling, tests and setup documentation.
+
+## 1. Technology architecture
+
+### Frontend
+
+- React 18, TypeScript and Vite.
+- Tailwind CSS for styling.
+- Framer Motion for accessible animations.
+- Lucide React for icons.
+- React Router for page navigation.
+- Zustand for application state.
+- Recharts for analytics.
+- idb for IndexedDB.
+- qrcode for QR codes.
+- jsPDF for PDF exports.
+- i18next for English, Kannada and Hindi.
+- HTML Canvas API, Web Workers and OffscreenCanvas where supported for colour editing.
+- PWA support for installation and offline access.
+
+### Backend
+
+Build a separate Node.js, Express and TypeScript API.
+
+Use:
+- `@google/genai` for Gemini integration.
+- Zod for request validation.
+- Rate limiting for expensive AI endpoints.
+- Secure headers, CORS configuration and request-size limits.
+- Structured error responses and server-side request logging without secrets.
+- Environment variables loaded on the server using dotenv in development.
+
+Never expose `GEMINI_API_KEY` to frontend code, browser storage, client responses, logs or source control.
+
+Use a configurable model ID. Prefer `gemini-2.5-flash-image` for image generation and `gemini-2.5-flash` for text and multimodal tasks only when those model IDs are available to the configured API account. Read the current Google AI documentation and handle unavailable models gracefully.
+
+### Storage architecture
+
+Create repository interfaces:
+
+- `DesignRepo`
+- `UserRepo`
+- `OrderRepo`
+- `ArtisanRepo`
+- `CollaborationRepo`
+- `EvaluationRepo`
+
+Provide working IndexedDB implementations for local mode. Keep repository interfaces independent of the storage provider so Firebase or Supabase can replace them.
+
+For cloud production mode, implement a documented Firebase or Supabase adapter with authentication, database access rules, storage and ownership checks. Do not claim that cloud synchronisation is active unless the corresponding backend is configured and tested.
+
+## 2. Required project structure
+
+Create a maintainable project structure similar to:
+
+```text
+digital-handloom-design-network/
+├── client/
+│   ├── public/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── pages/
+│   │   ├── hooks/
+│   │   ├── services/
+│   │   │   ├── api.ts
+│   │   │   ├── colourEngine.ts
+│   │   │   ├── colourEngine.worker.ts
+│   │   │   ├── repo.ts
+│   │   │   ├── indexedDbRepo.ts
+│   │   │   ├── pdf.ts
+│   │   │   └── qr.ts
+│   │   ├── store/
+│   │   ├── i18n/
+│   │   ├── data/
+│   │   │   ├── palette.ts
+│   │   │   ├── motifs.ts
+│   │   │   ├── artisans.ts
+│   │   │   ├── products.ts
+│   │   │   └── seed.ts
+│   │   ├── types/
+│   │   ├── utils/
+│   │   ├── App.tsx
+│   │   └── main.tsx
+│   ├── index.html
+│   └── package.json
+├── server/
+│   ├── src/
+│   │   ├── routes/
+│   │   ├── controllers/
+│   │   ├── services/
+│   │   │   └── gemini.ts
+│   │   ├── middleware/
+│   │   ├── schemas/
+│   │   └── index.ts
+│   ├── .env.example
+│   └── package.json
+├── tests/
+├── docs/
+├── .gitignore
+├── package.json
+├── README.md
+└── .env.example
+```
+
+You may adjust the structure if needed, but keep frontend, backend, domain types and storage logic separated.
+
+## 3. Visual design system
+
+Use these exact design tokens:
+
+```css
+:root {
+  --background: #FAF5EE;
+  --card: #F5EBDD;
+  --border: #E4D3B0;
+  --text: #2B1A14;
+  --muted: #7A6656;
+  --wine-dark: #4A1020;
+  --wine: #6B1A2F;
+  --wine-hover: #551325;
+  --gold: #C9A24B;
+  --gold-light: #E3C77E;
+  --success: #2F7D4F;
+  --success-bg: #E7F3EA;
+  --warning: #B7791F;
+  --warning-bg: #FFF4DC;
+  --error: #B3261E;
+}
+```
+
+Dark mode:
+- Background `#1B1112`
+- Cards `#2A1A1C`
+- Keep gold accents.
+- Lightened maroon buttons `#8A2A42`.
+
+Typography:
+- Playfair Display, weight 600/700, for branding and headings.
+- Inter, weights 400/500/600, for the interface.
+- Base font size 15px.
+- Line height 1.5.
+
+Shapes:
+- Cards: 16px radius.
+- Buttons and inputs: 12px radius.
+- Colour swatches and chips: pill or circular shapes.
+- Thin gold-tinted borders.
+- Soft shadow: `0 6px 24px rgba(74,16,32,0.10)`.
+- Consistent 8px spacing grid.
+
+Branding:
+- Create an original gold lotus line-art logo using inline SVG.
+- Add subtle temple-border and lotus ornaments to header corners.
+- Use ornamental gold dividers.
+- Add an SVG-inspired temple-border decorative pattern to appropriate page edges.
+- Header includes the logo, product name, tagline, and Home, Gallery, Colour Studio and About navigation.
+- Active navigation has a gold underline.
+- Home hero includes “Generate | Explore | Wear”.
+- Footer reads “Digital Handloom Design Network | Preserving Heritage Through Innovation | Made with love for Indian Handloom”.
+- Include feature chips: AI Powered, Colour Studio, Secure & Fast, Mobile Friendly.
+
+Accessibility:
+- WCAG AA contrast where applicable.
+- Visible keyboard focus.
+- Keyboard-accessible controls.
+- Minimum 44px touch targets.
+- Descriptive labels and alternative text.
+- Respect `prefers-reduced-motion`.
+
+## 4. Home workspace
+
+Create a polished three-column desktop workspace:
+
+- Left: 28%, saree generation.
+- Centre: 40%, main image viewer.
+- Right: 32%, Colour Studio.
+
+Use two columns on tablets and a vertically stacked layout on mobile. On mobile, include a bottom tab bar with Generate, Image, Colour and Gallery.
+
+### Left column: Generate Your Saree Design
+
+Add a textarea with a live character counter, maximum 500 characters.
+
+Default prompt:
+
+“Deep wine-maroon silk saree with golden lotus motifs, Karnataka-inspired temple border, intricate pallu, fine zari weaving, traditional festive appearance.”
+
+Add:
+- Generate Design button with a sparkle icon.
+- Enhance My Prompt.
+- Example prompt chips.
+- Last 20 prompts in prompt history.
+- Voice or text input supporting English, Kannada and Hindi.
+- A structured design builder.
+- Reference-image upload by drag-and-drop or file selection.
+- Variation count selector from 1 to 4.
+- Aspect ratios 3:4, 1:1 and 4:5.
+- Traditional-to-modern-fusion slider.
+- Negative prompt field.
+- Clear, cancel and retry actions.
+- Loading progress and useful error messages.
+
+The generation progress stages should be:
+
+1. Parsing requirements.
+2. Composing prompt.
+3. Generating image.
+4. Finalising.
+
+Prevent duplicate submissions and cancel or ignore stale requests when the user starts another generation.
+
+### Structured design builder
+
+Include selectable fields for:
+
+- Fabric: Mysore silk, Ilkal, cotton, Kanjeevaram-style, Patola-inspired and Chanderi.
+- Motifs: lotus, mango/paisley, peacock, elephant, rudraksha and gopuram.
+- Border: temple, zari stripe, checks and contrast.
+- Pallu style.
+- Body layout: butta, plain, stripes and all-over.
+- Occasion: wedding, festive, daily and office.
+- Region: Karnataka, Tamil Nadu, Andhra Pradesh, Odisha, Bengal, Gujarat, Maharashtra, Uttar Pradesh and Assam.
+- Base colour.
+
+Selections must compose an editable prompt rather than remain decorative controls.
+
+Reference images should be resized before upload and sent to the backend for Gemini vision analysis. Extract visual attributes such as dominant colours, visible motifs and border style. Ask for permission before using uploaded references in any persistent or external workflow.
+
+Add this system instruction to every generation request:
+
+“Full-length saree draped on a mannequin, plain warm-beige studio backdrop, soft natural light, realistic silk sheen, clearly visible zari border and pallu, high-resolution sharp fabric detail, no text, no watermark, no people's faces, preserve traditional motif fidelity.”
+
+### Centre column: image viewer
+
+Implement:
+- Large image frame.
+- Original Image or Recoloured: Colour badge.
+- Fullscreen mode.
+- Download overlay.
+- Zoom, pan and double-click zoom.
+- Previous/next variation arrows.
+- Variation dots.
+- Thumbnail strip.
+- Image caption.
+- Clear/Reset action.
+- Loading skeleton.
+- Useful empty state with example prompts.
+
+Keep the original image immutable. Every colour variation must reference that original.
+
+### Gallery strip
+
+Display eight sample designs or locally available design variations in a horizontal scrolling strip.
+
+Support:
+- Previous and next controls.
+- Selected-item border.
+- View All.
+- Clicking a thumbnail loads that design into the viewer.
+- Clear distinction between bundled sample designs and user-generated designs.
+
+## 5. Gemini integration
+
+Create backend endpoints:
+
+```text
+GET  /api/health
+POST /api/ai/generate
+POST /api/ai/enhance-prompt
+POST /api/ai/analyse-reference
+POST /api/ai/explain-design
+POST /api/ai/authenticity-score
+POST /api/ai/recommend-colours
+```
+
+All AI requests must validate inputs, enforce rate limits and return typed JSON responses.
+
+### Image generation
+
+The generation service should:
+1. Accept the prompt, options and optional reference image.
+2. Validate prompt length, image size and supported aspect ratios.
+3. Compose the system instruction and user prompt.
+4. Call the configured Gemini image-generation model.
+5. Extract the returned image data.
+6. Return the image to the client in a documented response format.
+7. Record generation duration and success/failure without logging secrets.
+8. Handle network errors, rate limits, quota exhaustion and blocked responses.
+9. Enforce timeouts and useful retry guidance.
+
+Use the model's documented response format. Do not assume that image output is always returned as a URL or as text; handle the actual SDK response structure.
+
+If the API key is absent or AI generation fails, display a clear banner and keep the rest of the app functional with eight bundled sample designs.
+
+Never fabricate a successful AI generation when the request failed.
+
+### Prompt enhancement
+
+Return an improved English prompt that retains the user's requested fabric, motifs, border, pallu, regional inspiration and colour.
+
+### Design explanation
+
+Provide an explanation of visible design features, likely textile inspirations, motifs, weave appearance and occasion. Distinguish visible evidence from assumptions.
+
+### Authenticity score
+
+Provide an indicative 0–100 traditional-design similarity score, with a reason and limitations. Do not claim that the score proves provenance, authenticity or actual handloom production.
+
+### Smart colour recommendations
+
+Recommend colours for the selected occasion, fabric and design. Clearly label recommendations as suggestions rather than guaranteed cultural rules.
+
+## 6. Colour Studio: client-side only
+
+This is a core feature and must work even without an API key.
+
+Presets:
+
+| Name | Hex |
+|---|---|
+| Maroon | `#7A1F2B` |
+| Wine | `#722F37` |
+| Red | `#D32030` |
+| Royal Blue | `#1F4FBF` |
+| Navy Blue | `#1B2A5C` |
+| Emerald Green | `#1F6B45` |
+| Bottle Green | `#0F4D2E` |
+| Purple | `#5B2A86` |
+| Pink | `#F08CB4` |
+| Mustard | `#D9A520` |
+| Black | `#1C1C1C` |
+| Cream | `#F1E4CE` |
+
+Add a custom-colour swatch, hex input, validation, saturation/brightness picker, hue slider, recent colours and EyeDropper support where available.
+
+Add traditional colour pairing suggestions and one-click blouse/border colour suggestions.
+
+### Colour-processing algorithm
+
+Implement a documented image-processing pipeline:
+
+1. Decode the original image into ImageData.
+2. Retain the original pixels for lossless reset.
+3. Convert relevant pixels into HSL and CIELAB or another documented perceptual colour space.
+4. Estimate the fabric region using colour clustering, such as k-means with six clusters, and colour/hue tolerance.
+5. Exclude low-chroma neutral background and mannequin regions.
+6. Protect gold zari and embroidery when Preserve Zari/Gold is enabled.
+7. Clean the mask with morphological close/open operations and a small feather radius.
+8. Recolour selected pixels using the target hue/chroma while retaining fabric shading, folds, shadows and silk texture.
+9. Apply adjustable brightness and colour intensity.
+10. Preserve highlights and blend boundaries to reduce halos.
+11. Render the result from the original image, not from the previous variation.
+
+Treat hue ranges as heuristics, not universal definitions of gold. Gold pixels can overlap with maroon, brown and beige. Allow manual mask correction.
+
+Implement the heavy work in a Web Worker and use OffscreenCanvas when supported, with a fallback to ordinary Canvas. Use a low-resolution preview while dragging sliders and render full resolution when the user releases the control.
+
+Cache the mask for the current original image. Debounce slider updates and avoid blocking the main UI.
+
+Do not promise sub-200ms processing for every image and device; measure latency and optimise accordingly.
+
+### Colour Studio controls
+
+Include:
+- 12 named presets and a custom colour.
+- Fabric tolerance slider.
+- Intensity slider.
+- Brightness slider.
+- Preserve Zari/Gold toggle.
+- Reset Original.
+- Before/After comparison with a draggable divider.
+- Side-by-side preview.
+- Colour accuracy indicator with documented limitations.
+- Mask Editor.
+- Download PNG, JPEG and WebP.
+- Quality slider where relevant.
+- Optional 2x upscale if implemented.
+- Save to Gallery.
+- Separate “Regenerate in this colour with AI” action.
+
+Instant colour changes must never call the image-generation endpoint.
+
+### Mask Editor
+
+Build a full-screen modal with:
+- Brush to add fabric to the mask.
+- Eraser to protect zari and other regions.
+- Brush-size, hardness and feather controls.
+- Undo/redo with up to 30 history states.
+- Invert.
+- Red mask overlay.
+- Try Segmentation.
+- Reset Mask.
+- Apply and Cancel.
+
+Display:
+
+“Ordinary colour segmentation may struggle where maroon fabric and gold embroidery overlap. Use the mask editor to refine the selection.”
+
+### Multi-region recolouring
+
+Add Single Colour and Body-Border-Pallu modes.
+
+Support separate masks and colours for the body, border and pallu. Use automatic positional estimates only as an initial approximation; allow manual brush correction.
+
+### Colour-change history and downloads
+
+Save each colour edit as a variation referencing the original image.
+
+Provide downloadable files named:
+
+`handloom-<colour>-<date>.<extension>`
+
+Save the recoloured image and its edit history when Save to Gallery is selected.
+
+## 7. Gallery and design management
+
+Create a dedicated Gallery page with:
+- Responsive image grid.
+- Search.
+- Filters by colour, motif, border, region, fabric and occasion.
+- Sorting.
+- Favourites.
+- Collections.
+- Rename.
+- Duplicate.
+- Bulk download.
+- Delete with confirmation.
+- Design detail modal.
+- Original prompt and generation settings.
+- Colour history.
+- Version timeline.
+- Design explanation.
+- Indicative authenticity score.
+
+Use IndexedDB to persist image blobs and metadata across page refreshes. Handle storage limits, corrupt records and deletion correctly.
+
+Generate eight bundled starter designs covering maroon, royal blue, emerald, purple, pink, mustard, black and cream. Use actual bundled image assets or clearly labelled local sample assets. Do not fabricate AI-generation results.
+
+## 8. Motif library and pattern tool
+
+Create 12 curated motif entries using inline SVG artwork or properly licensed assets.
+
+Include:
+- Lotus.
+- Mango/paisley.
+- Peacock.
+- Elephant.
+- Rudraksha.
+- Gopuram.
+- Temple border.
+- Floral vine.
+- Checks.
+- Butta.
+- Geometric zari.
+- Traditional stripes.
+
+Each motif should have a name, tags and a short cultural note. Clearly distinguish original illustrative SVGs from historically verified motifs.
+
+Add Use in Design to insert the selected motif into the prompt.
+
+Build a Pattern Tiling Tool with:
+- Image crop selection.
+- Seamless-repeat preview.
+- Mirror repeat.
+- Half-drop repeat.
+- Brick repeat.
+- Adjustable scale and spacing.
+- Canvas preview.
+- PNG download.
+
+## 9. Garment previews and design exports
+
+Build canvas-based mockups for blouse, kurti and dress previews, plus a basic virtual-drape presentation.
+
+Label approximated previews clearly; do not claim a physically accurate 3D garment simulation unless one is implemented.
+
+Create a PDF design sheet containing:
+- Design image.
+- Prompt.
+- Selected colour and hex value.
+- Motif details.
+- Border and pallu description.
+- Fabric and regional inspiration.
+- Creation date.
+- Project branding.
+
+Add copy prompt, browser-supported sharing, WhatsApp share links and shareable design links.
+
+A shareable link must reference a genuinely accessible stored design. Do not fabricate public URLs or claim a local IndexedDB record is available to other users.
+
+## 10. Artisans, accounts and collaboration
+
+Support these roles:
+- Weaver.
+- Designer.
+- Customer.
+- Cooperative.
+- Admin.
+
+Create demo authentication for local development, with an explicit notice that demo accounts are not production security.
+
+Implement cloud authentication through the selected backend for production mode.
+
+Create six sample artisan profiles containing:
+- Display name.
+- Region.
+- Skills.
+- Techniques.
+- Experience.
+- Cooperative.
+- Product list.
+- Ratings.
+- Profile image or clearly labelled sample avatar.
+
+Collaboration features:
+- Share design with another user.
+- Threaded comments.
+- Change requests.
+- Approval states: Draft, Review, Approved, In Production.
+- Notifications.
+- Activity timeline.
+
+Enforce ownership and role-based permissions in the backend, not just by hiding frontend buttons.
+
+## 11. Marketplace, orders and product verification
+
+Seed six sample marketplace products and three clearly labelled sample orders.
+
+Product cards should include:
+- Product name.
+- Fabric.
+- Weave.
+- Price in INR.
+- Artisan.
+- Product images.
+- Availability.
+- Customisation option.
+
+Implement a local demo cart, customisation requests and order status timeline:
+
+Placed → Design Approved → Weaving → Finishing → Shipped.
+
+Allow authorised weavers to update order progress in demo mode. In production mode, enforce permissions on the server.
+
+For registered products:
+- Generate a unique product identifier.
+- Generate a QR code.
+- Create a verification page showing artisan, region, technique, registration date and verification status.
+- Distinguish registered data from sample records.
+- Never claim that a QR code alone proves authenticity.
+
+## 12. Evaluation dashboard
+
+Create an academic evaluation dashboard with charts for:
+- Generation duration.
+- Successful and failed generations.
+- Designs created per day.
+- Colour-change latency.
+- Motif diversity.
+- User star ratings.
+- SUS usability questionnaire.
+- AI-generated versus traditional design comparison.
+
+Create a structured event log for generation attempts, colour edits, exports and user feedback.
+
+Include:
+- Date filters.
+- Summary metrics.
+- Data table.
+- CSV export.
+- Empty states when real evaluation data is unavailable.
+
+Do not invent real study results, participant ratings or statistically significant findings. Clearly mark seeded analytics as sample data.
+
+## 13. About page and academic information
+
+Title: Digital Handloom Design Network — Project Phase II.
+
+Course: B.E. Computer Science and Engineering (AI & ML).
+
+Institution: Sri Siddhartha School of Engineering, a unit of Sri Siddhartha Academy of Higher Education, Tumakuru, affiliated to VTU Belagavi.
+
+Academic Year: 2026–27.
+
+Batch C12, 7th Semester, Section C.
+
+Team:
+- Priyanka H — 1HM23CS129.
+- Roopalaxmi Suresh Hugar — 1HM23CS138.
+- Soubhagya H — 1HM23CS162.
+- Srushti Uday Kalaghatagi — 1HM23CS164.
+
+Guide: Mrs. Prathima Kebbepura R C, Assistant Professor, Department of CSE.
+
+Include:
+- Problem statement.
+- Objectives.
+- Scope.
+- System architecture.
+- Technology stack.
+- Limitations.
+- Future scope.
+- Data flow and model pipeline.
+
+Scope limitation: This application creates digital designs. It does not itself weave physical fabric or verify physical textile provenance.
+
+Create an SVG pipeline diagram:
+
+Data Collection → Pre-processing → Feature Extraction (motifs, colours, textures, symmetry) → Generative Model → Pattern Generation → Evaluation.
+
+Document Gemini image generation as the selected generative-model implementation. Explain that a GAN-based generator/discriminator approach is a possible alternative architecture, not a component of the Gemini-based runtime unless separately implemented.
+
+## 14. Languages, PWA and onboarding
+
+Implement:
+- English, Kannada and Hindi UI translations.
+- Language switcher.
+- Light and dark themes.
+- Simple Mode for first-time users.
+- Three-step onboarding: Describe → Generate → Recolour.
+- Installable PWA.
+- Offline access to bundled sample designs and previously cached gallery items.
+- Mobile-friendly navigation.
+
+Show offline and network states clearly. Queue only operations that can safely be retried. Do not silently queue expensive AI requests and unexpectedly execute them later.
+
+## 15. Reliability and security
+
+Requirements:
+- Strict TypeScript.
+- No unused imports or variables.
+- No unhandled promise rejections.
+- No fake success responses.
+- No API secrets in client bundles.
+- No fabricated live users, orders or AI results.
+- Useful loading, error and empty states.
+- AI request timeouts and rate limiting.
+- Safe image upload validation.
+- Configurable CORS.
+- Accessible form validation.
+- Error boundaries.
+- Sensible file-size limits.
+- Environment-variable validation at startup.
+- Database access rules for private records.
+- Automated tests for core workflows.
+
+When the Gemini key is missing, the app must still start and the local Colour Studio, gallery, sample designs, downloads and sample marketplace must remain usable.
+
+## 16. Required acceptance tests
+
+Write automated tests for:
+
+1. Every preset changes the selected fabric colour.
+2. Recolouring never calls the Gemini generation endpoint.
+3. Reset Original restores the exact original pixel data.
+4. Custom hex colours accept valid input and reject invalid input.
+5. Before/After comparison responds to dragging.
+6. Mask editor brush, eraser, undo and redo work.
+7. PNG and JPEG exports produce valid files.
+8. Saving a design persists after refresh.
+9. Deleting a design removes it from persistent storage.
+10. Gallery filters and search work.
+11. API errors display useful messages.
+12. The app works without a Gemini key.
+13. The layout works at 375px, tablet and desktop widths.
+14. Keyboard navigation and focus states work.
+15. Backend validation rejects malformed requests.
+16. Secrets are not included in the frontend production bundle.
+17. Marketplace demo orders and product QR verification behave consistently.
+18. CSV and PDF exports produce valid output.
+
+Measure colour-change performance on representative images and devices. Aim for a responsive preview under 200ms where practical; report measured results rather than claiming a universal guarantee.
+
+## 17. Build and delivery process
+
+Implement in this order:
+
+1. Design tokens, shared components, header, footer and responsive layout.
+2. Home workspace and image viewer.
+3. Backend Gemini integration and safe image-generation workflow.
+4. Client-side colour engine, preset palette and custom colour picker.
+5. Before/After comparison, mask editor and downloads.
+6. IndexedDB repository and persistent gallery.
+7. Prompt enhancement, design explanation and authenticity estimation.
+8. Motif library, pattern tiling and garment previews.
+9. Artisans, collaboration, marketplace, orders and QR verification.
+10. Evaluation dashboard and exports.
+11. Languages, PWA, About page, onboarding and final polish.
+
+For each phase:
+- Implement the actual feature.
+- Run TypeScript checks, linting and tests.
+- Fix errors before moving to the next phase.
+- Avoid placeholder buttons.
+- Update README documentation.
+- Keep the app runnable throughout development.
+
+### Required delivery
+
+Provide:
+- Complete source code.
+- Root scripts for development, linting, type-checking, testing and production build.
+- `.env.example` with placeholder values only.
+- `.gitignore`.
+- Installation instructions.
+- Backend and frontend setup instructions.
+- Gemini API-key setup instructions.
+- Local demo-mode instructions.
+- Production deployment instructions.
+- Storage and authentication configuration guide.
+- Known limitations.
+- Test results and a list of implemented features.
+
+Use sensible defaults without asking questions. Prioritise a working, secure core application over superficial claims that every feature is complete. Where a feature depends on credentials or external infrastructure, implement the integration and document the required configuration rather than pretending it is already connected.
+
+**Final objective:** Deliver a polished and runnable Digital Handloom Design Network application that faithfully follows the supplied mockups and supports genuine AI generation when configured, fast client-side recolouring, persistent local designs, and a clear path to a secure multi-user production deployment.

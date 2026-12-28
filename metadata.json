@@ -1,0 +1,6 @@
+{
+  "name": "Digital Handloom Design Network",
+  "description": "Traditional Weaves | Modern Technology | Your Style — AI saree designer, instant fabric recolouring, persistent gallery, artisan network, marketplace, and evaluation dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
