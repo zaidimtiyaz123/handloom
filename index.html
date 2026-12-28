@@ -26,9 +26,86 @@
         } catch (_) {}
       })();
     </script>
+    <style>
+      body{margin:0;background:#FAF5EE;color:#2B1A14;font-family:'Inter',system-ui,-apple-system,sans-serif;overflow-x:hidden}
+      h1,h2,h3,.font-serif{font-family:'Playfair Display',Georgia,serif}
+    </style>
   </head>
   <body class="bg-[#FAF5EE] text-[#2B1A14] antialiased selection:bg-[#C9A24B]/30 selection:text-[#4A1020] overflow-x-hidden w-full max-w-full">
     <div id="root" class="w-full max-w-full overflow-x-hidden"></div>
+    <noscript>
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#FAF5EE;color:#2B1A14;font-family:system-ui,sans-serif">
+        <div style="max-width:420px;width:100%;background:#fff;border:1px solid #E4D3B0;border-radius:16px;padding:24px;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.08)">
+          <h1 style="font-size:20px;font-weight:700;color:#4A1020;margin:0 0 8px">JavaScript required</h1>
+          <p style="font-size:13px;color:#7A6656;margin:0">Please enable JavaScript in your browser to load the Digital Handloom Design Network.</p>
+        </div>
+      </div>
+    </noscript>
+    <script>
+      (function () {
+        var bootShown = false;
+        function showBootError(msg, hint) {
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0 || bootShown) return;
+          bootShown = true;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#FAF5EE;color:#2B1A14;font-family:system-ui,sans-serif">' +
+              '<div style="max-width:440px;width:100%;background:#fff;border:1px solid #E4D3B0;border-radius:16px;padding:24px;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.08)">' +
+                '<h1 style="font-size:20px;font-weight:700;color:#4A1020;margin:0 0 8px">Unable to load page</h1>' +
+                '<p data-boot-msg style="font-size:13px;color:#7A6656;margin:0 0 10px;word-break:break-word"></p>' +
+                '<p data-boot-hint style="font-size:12px;color:#8D7B6C;margin:0 0 18px"></p>' +
+                '<button type="button" data-boot-reload style="padding:10px 18px;border:none;border-radius:10px;background:#4A1020;color:#E3C77E;font-weight:600;cursor:pointer">Reload Page</button>' +
+              '</div>' +
+            '</div>';
+          var p = root.querySelector('[data-boot-msg]');
+          var h = root.querySelector('[data-boot-hint]');
+          var b = root.querySelector('[data-boot-reload]');
+          if (p) p.textContent = msg || 'A script error prevented the app from starting. Please reload.';
+          if (h) h.textContent = hint || 'If this keeps happening after an update, try a hard refresh (Ctrl+Shift+R or Cmd+Shift+R).';
+          if (b) {
+            b.addEventListener('click', function () {
+              try {
+                var u = new URL(window.location.href);
+                u.searchParams.set('_r', String(Date.now()));
+                window.location.replace(u.toString());
+              } catch (_) {
+                window.location.reload();
+              }
+            });
+          }
+        }
+        window.addEventListener('error', function (e) {
+          var target = e && e.target;
+          if (target && target !== window && target.tagName) {
+            var tag = String(target.tagName).toUpperCase();
+            if (tag === 'SCRIPT') {
+              var src = target.src || 'application script';
+              showBootError('Failed to load script: ' + src, 'A cached page or network block may be preventing the latest app bundle from loading.');
+            } else if (tag === 'LINK' && String(target.rel || '').toLowerCase() === 'stylesheet') {
+              // Never block app mounting on a stylesheet load failure.
+              if (window.console && console.warn) {
+                console.warn('Stylesheet failed to load (continuing without blocking render):', target.href || '');
+              }
+            }
+            return;
+          }
+          showBootError((e && e.message) || 'Failed to load application script.');
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          var reason = e && e.reason;
+          showBootError((reason && (reason.message || String(reason))) || 'Unexpected startup error.');
+        });
+        setTimeout(function () {
+          var root = document.getElementById('root');
+          if (root && root.childElementCount === 0) {
+            showBootError(
+              'The app did not finish starting in time.',
+              'Your browser may have cached an older version or blocked a module script. Click Reload Page to fetch the latest version.'
+            );
+          }
+        }, 5000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

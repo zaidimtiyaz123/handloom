@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Columns, ArrowLeft, Info } from 'lucide-react';
 import { SareeDesign } from '../types';
+import { SareeImage } from './SareeImage';
 
 interface CompareViewProps {
   designs: SareeDesign[];
@@ -130,10 +131,12 @@ export const CompareView: React.FC<CompareViewProps> = ({ designs, onNavigate })
           {[left, right].map((item, idx) => (
             <div key={`${item.id}-${idx}`} className="bg-white rounded-2xl border border-[#E4D3B0] overflow-hidden shadow-sm">
               <div className="relative bg-[#FAF5EE] flex items-center justify-center p-3">
-                <img
+                <SareeImage
                   src={item.currentImageUrl || item.originalImageUrl}
                   alt={item.title}
-                  className="max-h-[460px] w-full object-contain rounded-xl"
+                  designName={item.title}
+                  colorHex={item.currentColor?.hex}
+                  className="h-[380px] sm:h-[440px] w-full object-contain rounded-xl"
                 />
                 <span className="absolute top-4 left-4 px-2.5 py-1 rounded-md bg-black/70 text-[#F5EBDD] text-[11px] font-semibold">
                   {idx === 0 ? 'Left' : 'Right'}: {item.currentColor.name}
@@ -158,18 +161,22 @@ export const CompareView: React.FC<CompareViewProps> = ({ designs, onNavigate })
       ) : (
         <div className="bg-white rounded-2xl border border-[#E4D3B0] p-4 space-y-4">
           <div className="relative w-full max-w-2xl mx-auto aspect-[4/5] rounded-xl overflow-hidden bg-[#FAF5EE] select-none">
-            <img
+            <SareeImage
               src={right.currentImageUrl || right.originalImageUrl}
               alt={right.title}
+              designName={right.title}
+              colorHex={right.currentColor?.hex}
               className="absolute inset-0 w-full h-full object-contain"
             />
             <div
               className="absolute inset-0 overflow-hidden"
               style={{ clipPath: `inset(0 ${100 - sliderPos}% 0 0)` }}
             >
-              <img
+              <SareeImage
                 src={left.currentImageUrl || left.originalImageUrl}
                 alt={left.title}
+                designName={left.title}
+                colorHex={left.currentColor?.hex}
                 className="w-full h-full object-contain"
               />
             </div>

@@ -24,19 +24,33 @@ export interface GenerationUsage {
   count: number;
   cap: number;
   remaining: number;
+  capConfigured?: boolean;
+}
+
+export interface ConfigStatus {
+  configured: boolean;
+  aiGenerationReady: boolean;
+  capConfigured: boolean;
+  adminReady: boolean;
+  sessionPersistent: boolean;
+  missing: string[];
+  message: string | null;
 }
 
 export interface HealthResponse {
   status: string;
   aiGenerationAvailable: boolean;
   usage: GenerationUsage;
+  configStatus?: ConfigStatus;
   serverTime: string;
 }
 
 export interface GenerateImageResponse {
   success: boolean;
   imageUrl?: string;
+  provider?: string;
   error?: string;
+  refCodes?: string[];
   limitReached?: boolean;
   usage?: GenerationUsage;
   durationMs?: number;
@@ -79,7 +93,7 @@ export const ApiService = {
       return {
         status: 'offline',
         aiGenerationAvailable: false,
-        usage: { day: new Date().toISOString().slice(0, 10), count: 0, cap: 20, remaining: 0 },
+        usage: { day: new Date().toISOString().slice(0, 10), count: 0, cap: 0, remaining: 0, capConfigured: false },
         serverTime: new Date().toISOString(),
       };
     }
@@ -198,32 +212,54 @@ export const ApiService = {
     }
   },
 
-  // AI Endpoints — strictly propagate real server errors (no fake success fallbacks)
+  // AI Endpoints — strictly propagate clean honest errors + safe refCodes (no fake success, no raw Failed to fetch)
   async generateSareeImage(
     prompt: string,
     options?: { aspectRatio?: string; traditionalFusionRatio?: number; negativePrompt?: string }
   ): Promise<GenerateImageResponse> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
     try {
       const res = await fetch('/api/ai/generate', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ prompt, ...options }),
+        signal: controller.signal,
       });
-      const data = await res.json();
+      let data: GenerateImageResponse | null = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
       if (!res.ok) {
         return {
           success: false,
           limitReached: Boolean(data?.limitReached),
           usage: data?.usage,
-          error: data?.error || `Generation failed (HTTP ${res.status}).`,
+          refCodes: Array.isArray(data?.refCodes)
+            ? data.refCodes.filter((c): c is string => typeof c === 'string')
+            : undefined,
+          error: data?.error || 'Generation is unavailable right now. Please retry in a moment.',
+        };
+      }
+      if (!data) {
+        return {
+          success: false,
+          refCodes: ['client:EMPTY_RESPONSE'],
+          error: 'Generation is unavailable right now. Please retry in a moment.',
         };
       }
       return data;
     } catch (err: unknown) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
       return {
         success: false,
-        error: err instanceof Error ? err.message : 'Network error during image generation.',
+        refCodes: [isAbort ? 'client:TIMEOUT' : 'client:NETWORK'],
+        error: 'Generation is unavailable right now. Please retry in a moment.',
       };
+    } finally {
+      clearTimeout(timer);
     }
   },
 

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { SareeDesign } from '../types';
 import { recolourSaree, downloadImageAsFormat } from '../services/colourEngine';
+import { SareeImage } from './SareeImage';
 
 export interface ColorwayOption {
   name: string;
@@ -170,9 +171,11 @@ export const SameDesignColorStrip: React.FC<SameDesignColorStripProps> = ({
               }`}
             >
               <div className="relative aspect-[3/4] w-full bg-[#EFE6D8] overflow-hidden">
-                <img
+                <SareeImage
                   src={previewImg}
                   alt={`${currentDesign.title} in ${colorway.name}`}
+                  designName={`${currentDesign.title} (${colorway.name})`}
+                  colorHex={colorway.hex}
                   className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                   loading="lazy"
                 />

@@ -10,6 +10,8 @@ interface PromptBuilderProps {
   isGenerating: boolean;
   generationStep: number; // 0 to 4
   error: string | null;
+  refCodes?: string[];
+  lastProvider?: string | null;
   onClearError: () => void;
   notice?: string | null;
   onClearNotice?: () => void;
@@ -39,6 +41,8 @@ export const PromptBuilder: React.FC<PromptBuilderProps> = ({
   isGenerating,
   generationStep,
   error,
+  refCodes,
+  lastProvider,
   onClearError,
   notice,
   onClearNotice,
@@ -49,7 +53,7 @@ export const PromptBuilder: React.FC<PromptBuilderProps> = ({
   const [showBuilder, setShowBuilder] = useState(false);
   const [aspectRatio, setAspectRatio] = useState('3:4');
   const [fusionRatio, setFusionRatio] = useState(15); // 0% traditional to 100% modern
-  const [negativePrompt, setNegativePrompt] = useState('distorted border, modern graphics, faces, watermarks');
+  const [negativePrompt, setNegativePrompt] = useState('distorted border, modern graphics, watermarks, blurry texture');
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [promptHistory, setPromptHistory] = useState<string[]>(EXAMPLE_PROMPTS.slice(0, 3));
@@ -487,9 +491,24 @@ export const PromptBuilder: React.FC<PromptBuilderProps> = ({
       {error && (
         <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-900 text-xs flex items-start space-x-2">
           <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
-          <div className="flex-1 min-w-0">
-            <p className="font-semibold">Generation Failed</p>
-            <p className="mt-0.5 text-[11px] leading-relaxed break-words">{error}</p>
+          <div className="flex-1 min-w-0 space-y-2">
+            <div>
+              <p className="font-semibold">Generation Failed</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed break-words">{error}</p>
+              {refCodes && refCodes.length > 0 && (
+                <p className="mt-1 text-[10px] text-red-700/75 font-mono break-words">
+                  Ref: {refCodes.join(' · ')}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleGenerateClick}
+              disabled={isGenerating || !prompt.trim()}
+              className="inline-flex items-center px-2.5 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white text-[11px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              Retry
+            </button>
           </div>
           <button type="button" onClick={onClearError} className="cursor-pointer"><X className="w-3.5 h-3.5 text-red-800" /></button>
         </div>
@@ -504,9 +523,14 @@ export const PromptBuilder: React.FC<PromptBuilderProps> = ({
           <p className="font-semibold text-[#4A1020]">Hosted Design Generation</p>
           <p className="text-[11px] text-[#7A6656]">
             {usage
-              ? `${usage.remaining} of ${usage.cap} daily generations remaining`
+              ? usage.capConfigured === false
+                ? 'Disabled until daily cap (AI_GENERATION_CAP) is configured on the server'
+                : `${usage.remaining} of ${usage.cap} daily generations remaining`
               : 'Rate-limited server-side generation'}
           </p>
+          {lastProvider && (
+            <p className="text-[10px] text-[#7A6656]/80 mt-0.5">Generated via {lastProvider}</p>
+          )}
         </div>
       </div>
 

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Image as ImageIcon, ArrowRight, Trash2, Sparkles, Search } from 'lucide-react';
 import { SareeDesign } from '../types';
+import { SareeImage } from './SareeImage';
 
 interface GalleryStripProps {
   designs: SareeDesign[];
@@ -148,9 +149,11 @@ export const GalleryStrip: React.FC<GalleryStripProps> = ({
 
               {/* Thumbnail Image */}
               <div className="relative aspect-[3/4] w-full bg-[#EFE6D8] overflow-hidden">
-                <img
+                <SareeImage
                   src={design.currentImageUrl || design.originalImageUrl}
                   alt={design.title}
+                  designName={design.title}
+                  colorHex={design.currentColor?.hex}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Image as ImageIcon, Search, Filter, Heart, Trash2, Copy, Download, Award, Eye, FileDown, Sparkles, AlertCircle } from 'lucide-react';
 import { SareeDesign } from '../types';
 import { exportDesignSheetPdf } from '../services/pdf';
+import { SareeImage } from './SareeImage';
 
 interface GalleryViewProps {
   designs: SareeDesign[];
@@ -37,21 +38,21 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   const filteredDesigns = designs.filter((d) => {
     if (onlyFavorites && !d.isFavorite) return false;
     if (selectedFabric !== 'All' && d.fabric !== selectedFabric) return false;
-    if (selectedColor !== 'All' && d.currentColor.name !== selectedColor) return false;
+    if (selectedColor !== 'All' && d.currentColor?.name !== selectedColor) return false;
     if (selectedRegion !== 'All' && d.region !== selectedRegion) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      const matchTitle = d.title.toLowerCase().includes(q);
-      const matchPrompt = d.prompt.toLowerCase().includes(q);
-      const matchFabric = d.fabric.toLowerCase().includes(q);
-      const matchColor = d.currentColor.name.toLowerCase().includes(q);
+      const matchTitle = (d.title || '').toLowerCase().includes(q);
+      const matchPrompt = (d.prompt || '').toLowerCase().includes(q);
+      const matchFabric = (d.fabric || '').toLowerCase().includes(q);
+      const matchColor = (d.currentColor?.name || '').toLowerCase().includes(q);
       return matchTitle || matchPrompt || matchFabric || matchColor;
     }
     return true;
   }).sort((a, b) => {
     if (sortBy === 'score') return (b.authenticityScore || 0) - (a.authenticityScore || 0);
-    if (sortBy === 'title') return a.title.localeCompare(b.title);
-    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    if (sortBy === 'title') return (a.title || '').localeCompare(b.title || '');
+    return (new Date(b.createdAt || 0).getTime() || 0) - (new Date(a.createdAt || 0).getTime() || 0);
   });
 
   return (
@@ -213,9 +214,11 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 onClick={() => onSelectDesign(design)}
                 className="relative aspect-[3/4] w-full bg-[#EFE6D8] overflow-hidden cursor-pointer"
               >
-                <img
+                <SareeImage
                   src={design.currentImageUrl || design.originalImageUrl}
                   alt={design.title}
+                  designName={design.title}
+                  colorHex={design.currentColor?.hex}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
 

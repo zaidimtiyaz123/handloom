@@ -6,6 +6,7 @@ import {
 import { SAMPLE_PRODUCTS, SAMPLE_ORDERS } from '../data/products';
 import { MarketplaceProduct, Order, User } from '../types';
 import { StorageRepo } from '../services/storage';
+import { SareeImage } from './SareeImage';
 
 interface MarketplaceViewProps {
   currentUser: User | null;
@@ -259,9 +260,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 className="bg-[#FAF5EE] rounded-2xl overflow-hidden border border-[#E4D3B0] shadow-sm flex flex-col hover:border-[#C9A24B] transition-all"
               >
                 <div className="relative aspect-[3/4] w-full bg-[#EFE6D8] overflow-hidden">
-                  <img
+                  <SareeImage
                     src={prod.imageUrl}
                     alt={prod.name}
+                    designName={prod.name}
+                    colorHex={prod.colorHex}
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute top-3 left-3 bg-[#4A1020]/90 text-[#E3C77E] px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border border-[#C9A24B]/40">

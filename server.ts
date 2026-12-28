@@ -1,13 +1,14 @@
-import express, { Request, Response, NextFunction } from 'express';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import sharp from 'sharp';
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
-import { createServer as createViteServer } from 'vite';
 
 dotenv.config();
 
@@ -17,7 +18,8 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-// Restrict CORS to same-origin / configured APP_URL / local dev
+// Restrict CORS to /api routes only (never block static /assets/* JS/CSS files).
+// Allow same-host, local dev, configured APP_URL, *.run.app, and *.ai.studio origins.
 const allowedOrigins = new Set<string>([
   `http://localhost:${PORT}`,
   `http://127.0.0.1:${PORT}`,
@@ -30,17 +32,47 @@ if (process.env.APP_URL) {
   }
 }
 
+const TRUSTED_HOST_ORIGIN_RE = /^https:\/\/[a-z0-9.-]+\.(run\.app|ai\.studio)$/i;
+
+function isOriginAllowed(
+  origin: string | undefined,
+  headers: { host?: string | string[]; 'x-forwarded-host'?: string | string[] }
+): boolean {
+  if (!origin) return true;
+  if (allowedOrigins.has(origin) || TRUSTED_HOST_ORIGIN_RE.test(origin)) {
+    return true;
+  }
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const rawHeader = headers['x-forwarded-host'] || headers.host || '';
+    const rawHost = String(Array.isArray(rawHeader) ? rawHeader[0] : rawHeader)
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (rawHost && originHost === rawHost) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 app.use(
-  cors({
-    origin(origin, callback) {
-      if (!origin || allowedOrigins.has(origin) || /\.run\.app$/.test(origin)) {
-        callback(null, true);
-      } else {
-        callback(new Error('Not allowed by CORS'));
-      }
-    },
-    credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization'],
+  '/api',
+  cors((req, callback) => {
+    const rawOrigin = req.headers.origin;
+    const origin = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
+    if (isOriginAllowed(origin, req.headers)) {
+      callback(null, {
+        origin: true,
+        credentials: true,
+        allowedHeaders: ['Content-Type', 'Authorization'],
+      });
+    } else {
+      // Never throw here — omitting CORS headers blocks cross-origin reads without returning HTTP 500.
+      callback(null, { origin: false });
+    }
   })
 );
 app.use(express.json({ limit: '10mb' }));
@@ -49,7 +81,10 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // -------------------------------------------------------------
 // Security Helpers: Password Hashing & Signed Session Tokens
 // -------------------------------------------------------------
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const hasSessionSecret = Boolean(process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length > 0);
+const SESSION_SECRET = hasSessionSecret
+  ? process.env.SESSION_SECRET!.trim()
+  : crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
 type UserRole = 'Weaver' | 'Designer' | 'Customer' | 'Cooperative' | 'Admin';
@@ -229,12 +264,76 @@ const searchAuditLogs: ServerSearchLog[] = [];
 // -------------------------------------------------------------
 // Gemini Client (Server-Side Env Only) & Generation Rate Cap
 // -------------------------------------------------------------
-const geminiApiKey = process.env.GEMINI_API_KEY;
+function cleanEnvSecret(raw?: string): string {
+  if (!raw) return '';
+  let trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+const CF_ACCOUNT_ID_FROM_URL_RE = /\/accounts\/([a-zA-Z0-9_-]{6,64})(?:\/|$|['"\s?#\\])/;
+const CF_BEARER_TOKEN_RE = /bearer\s+['"]?([^\s'"\\]+)/i;
+
+function parseCloudflareSecrets(rawToken?: string, rawAccount?: string): {
+  token: string;
+  accountId: string;
+  redactList: string[];
+} {
+  const cleanedToken = cleanEnvSecret(rawToken);
+  const cleanedAccount = cleanEnvSecret(rawAccount);
+
+  const bearerMatch = cleanedToken.match(CF_BEARER_TOKEN_RE);
+  const extractedToken = bearerMatch?.[1] ? cleanEnvSecret(bearerMatch[1]) : cleanedToken;
+
+  const accountFromToken = cleanedToken.match(CF_ACCOUNT_ID_FROM_URL_RE)?.[1] || '';
+  const accountFromField = cleanedAccount.match(CF_ACCOUNT_ID_FROM_URL_RE)?.[1] || '';
+
+  let finalAccountId = '';
+  if (accountFromToken) {
+    // Prefer account ID extracted from CLOUDFLARE_API_TOKEN URL (also covers messy/token-like CLOUDFLARE_ACCOUNT_ID).
+    finalAccountId = accountFromToken;
+  } else if (accountFromField) {
+    finalAccountId = accountFromField;
+  } else {
+    finalAccountId = cleanedAccount;
+  }
+
+  const redactSet = new Set<string>();
+  for (const candidate of [extractedToken, finalAccountId, cleanedToken, cleanedAccount]) {
+    if (candidate && candidate.length > 5) {
+      redactSet.add(candidate);
+    }
+  }
+
+  return {
+    token: extractedToken,
+    accountId: finalAccountId,
+    redactList: Array.from(redactSet),
+  };
+}
+
+const cfParsed = parseCloudflareSecrets(process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_ACCOUNT_ID);
+const cloudflareApiToken = cfParsed.token;
+const cloudflareAccountId = cfParsed.accountId;
+const cfSecretsToRedact = cfParsed.redactList;
+const isValidCfToken = Boolean(cloudflareApiToken && cloudflareApiToken.length > 5 && !/\s/.test(cloudflareApiToken));
+const isValidCfAccountId = /^[a-zA-Z0-9_-]{6,64}$/.test(cloudflareAccountId);
+const isCloudflareConfigured = Boolean(isValidCfToken && isValidCfAccountId);
+const geminiApiKey = cleanEnvSecret(process.env.GEMINI_API_KEY);
 const isGeminiConfigured = Boolean(geminiApiKey && geminiApiKey !== 'MY_GEMINI_API_KEY');
+const nvidiaApiKey = cleanEnvSecret(process.env.NVIDIA_API_KEY);
+const isNvidiaConfigured = Boolean(nvidiaApiKey && nvidiaApiKey.length > 5);
+const isAnyImageProviderConfigured = isCloudflareConfigured || isNvidiaConfigured || isGeminiConfigured;
 
 const ai: GoogleGenAI | null = isGeminiConfigured
   ? new GoogleGenAI({
-      apiKey: geminiApiKey!,
+      apiKey: geminiApiKey,
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
@@ -243,7 +342,42 @@ const ai: GoogleGenAI | null = isGeminiConfigured
     })
   : null;
 
-const AI_GENERATION_CAP = Math.max(1, Number(process.env.AI_GENERATION_CAP) || 20);
+// Remember Free-Tier-0 / zero-quota blocks temporarily so fallback visitors don't wait on Gemini
+let geminiQuotaBlockedUntil = 0;
+
+const rawGenerationCap = process.env.AI_GENERATION_CAP?.trim();
+const parsedGenerationCap = rawGenerationCap ? Number(rawGenerationCap) : NaN;
+const isGenerationCapConfigured = Number.isFinite(parsedGenerationCap) && parsedGenerationCap >= 1;
+const AI_GENERATION_CAP = isGenerationCapConfigured ? Math.floor(parsedGenerationCap) : 0;
+
+const hasAdminSeed = Boolean(
+  process.env.ADMIN_EMAIL?.trim() &&
+  process.env.ADMIN_PASSWORD &&
+  process.env.ADMIN_PASSWORD.length >= 8
+);
+const hasBootstrapPasscode = Boolean(process.env.ADMIN_BOOTSTRAP_PASSCODE?.trim());
+
+function getSafeConfigStatus() {
+  const missing: string[] = [];
+  if (!hasSessionSecret) missing.push('SESSION_SECRET');
+  if (!hasAdminSeed) missing.push('ADMIN_EMAIL / ADMIN_PASSWORD');
+  if (!hasBootstrapPasscode) missing.push('ADMIN_BOOTSTRAP_PASSCODE');
+  if (!isGenerationCapConfigured) missing.push('AI_GENERATION_CAP');
+  if (!isAnyImageProviderConfigured) missing.push('CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID / NVIDIA_API_KEY / GEMINI_API_KEY');
+  return {
+    configured: missing.length === 0,
+    aiGenerationReady: isAnyImageProviderConfigured && isGenerationCapConfigured,
+    capConfigured: isGenerationCapConfigured,
+    adminReady: hasAdminSeed || hasBootstrapPasscode,
+    sessionPersistent: hasSessionSecret,
+    missing,
+    message:
+      missing.length > 0
+        ? `Server setup incomplete (${missing.join(', ')} not set). Homepage, Gallery, and Colour Studio remain available, while AI generation and persistent Admin settings stay disabled until configured.`
+        : null,
+  };
+}
+
 let generationDayKey = new Date().toISOString().slice(0, 10);
 let generationCountToday = 0;
 
@@ -261,7 +395,8 @@ function getGenerationUsage() {
     day: generationDayKey,
     count: generationCountToday,
     cap: AI_GENERATION_CAP,
-    remaining: Math.max(0, AI_GENERATION_CAP - generationCountToday),
+    remaining: isGenerationCapConfigured ? Math.max(0, AI_GENERATION_CAP - generationCountToday) : 0,
+    capConfigured: isGenerationCapConfigured,
   };
 }
 
@@ -610,12 +745,18 @@ const commissionDealsStore: ServerCommissionDeal[] = [];
 // -------------------------------------------------------------
 app.get('/api/health', (_req: Request, res: Response) => {
   const usage = getGenerationUsage();
+  const configStatus = getSafeConfigStatus();
   res.json({
     status: 'ok',
-    aiGenerationAvailable: isGeminiConfigured && usage.remaining > 0,
+    aiGenerationAvailable: configStatus.aiGenerationReady && usage.remaining > 0,
     usage,
+    configStatus,
     serverTime: new Date().toISOString(),
   });
+});
+
+app.get('/api/config/status', (_req: Request, res: Response) => {
+  res.json(getSafeConfigStatus());
 });
 
 app.get('/api/verify/:code', (req: Request, res: Response) => {
@@ -678,7 +819,13 @@ app.post('/api/auth/bootstrap-admin', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Provide a valid name, email, and a password of at least 10 characters.' });
     return;
   }
-  if (process.env.ADMIN_BOOTSTRAP_PASSCODE && parsed.data.passcode !== process.env.ADMIN_BOOTSTRAP_PASSCODE) {
+  if (!hasBootstrapPasscode) {
+    res.status(503).json({
+      error: 'Administrator setup is disabled until ADMIN_EMAIL and ADMIN_PASSWORD (or ADMIN_BOOTSTRAP_PASSCODE) are configured on the server.',
+    });
+    return;
+  }
+  if (parsed.data.passcode !== process.env.ADMIN_BOOTSTRAP_PASSCODE) {
     res.status(403).json({ error: 'Invalid setup passcode.' });
     return;
   }
@@ -820,11 +967,583 @@ app.get('/api/ai/usage', (_req: Request, res: Response) => {
   res.json(getGenerationUsage());
 });
 
+const RATIO_TO_DIMENSIONS: Record<'1:1' | '3:4' | '4:3' | '9:16' | '16:9', { width: number; height: number }> = {
+  '1:1': { width: 1024, height: 1024 },
+  '3:4': { width: 768, height: 1024 },
+  '4:3': { width: 1024, height: 768 },
+  '9:16': { width: 768, height: 1344 },
+  '16:9': { width: 1344, height: 768 },
+};
+
+type ProviderTag =
+  | 'cloudflare_klein'
+  | 'cloudflare_schnell'
+  | 'cloudflare_sdxl'
+  | 'flux2'
+  | 'flux3'
+  | 'gemini';
+
+const PROVIDER_DISPLAY_NAMES: Record<ProviderTag, string> = {
+  cloudflare_klein: 'Cloudflare FLUX.2 Klein 4B',
+  cloudflare_schnell: 'Cloudflare FLUX.1 Schnell',
+  cloudflare_sdxl: 'Cloudflare SDXL',
+  flux2: 'NVIDIA FLUX.2 Klein 4B',
+  flux3: 'NVIDIA FLUX 3 Klein',
+  gemini: 'Gemini',
+};
+
+interface ProviderGenerationResult {
+  base64: string;
+  mimeType: string;
+  provider: ProviderTag;
+}
+
+interface ProviderError {
+  provider: ProviderTag;
+  status: number;
+  message: string;
+  refCode: string;
+  validationField?: string;
+  isQuotaError?: boolean;
+  isFiltered?: boolean;
+  isTimeout?: boolean;
+}
+
+const GENERATION_OVERALL_DEADLINE_MS = 110_000;
+const MIN_REMAINING_FOR_ATTEMPT_MS = 3_000;
+const MAX_NVIDIA_PROMPT_CHARS = 1900;
+const EXACT_SIMPLE_RETRY_PROMPT = 'red silk fabric with gold floral border pattern, flat lay, studio light, plain background';
+const PUBLIC_GENERATION_ERROR = 'Generation is unavailable right now. Please retry in a moment.';
+
+function sanitizeFinishReasonToken(reason: string): string {
+  const cleaned = reason.toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32);
+  return cleaned || 'FILTERED';
+}
+
+function buildRefCode(provider: ProviderTag, kind: string): string {
+  return `${provider}:${kind}`;
+}
+
+function sanitizeUpstreamText(raw: string): string {
+  return raw
+    .replace(/(sk-|nvapi-|AIza|key=)[A-Za-z0-9_\-.]+/gi, '[redacted]')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, (url) => {
+      try {
+        const u = new URL(url);
+        return u.hostname;
+      } catch {
+        return '[url]';
+      }
+    })
+    .slice(0, 400)
+    .trim();
+}
+
+async function fetchJsonWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<{ ok: boolean; status: number; data: unknown; rawText: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    const rawText = await res.text();
+    let data: unknown = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      data = null;
+    }
+    return { ok: res.ok, status: res.status, data, rawText };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function generateWithGemini(
+  finalPrompt: string,
+  effectiveRatio: '1:1' | '3:4' | '4:3' | '9:16' | '16:9',
+  timeoutMs: number
+): Promise<ProviderGenerationResult> {
+  if (!ai) {
+    throw {
+      provider: 'gemini',
+      status: 503,
+      message: 'Gemini is not configured.',
+      refCode: 'gemini_key:missing',
+    } satisfies ProviderError;
+  }
+  const modelName = process.env.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-lite-image';
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const interaction = (await ai.interactions.create(
+      {
+        model: modelName,
+        input: finalPrompt,
+        response_format: {
+          type: 'image',
+          aspect_ratio: effectiveRatio,
+        },
+        store: false,
+      } as Parameters<typeof ai.interactions.create>[0],
+      { signal: controller.signal }
+    )) as unknown as { output_image?: { data?: string; mime_type?: string } };
+
+    const base64 = interaction?.output_image?.data;
+    if (!base64) {
+      throw {
+        provider: 'gemini',
+        status: 502,
+        message: 'Gemini returned no image for this prompt.',
+        refCode: buildRefCode('gemini', 'NO_IMAGE'),
+      } satisfies ProviderError;
+    }
+    return {
+      base64,
+      mimeType: interaction?.output_image?.mime_type || 'image/png',
+      provider: 'gemini',
+    };
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'provider' in err && 'refCode' in err) {
+      throw err;
+    }
+    const raw = err instanceof Error ? err.message : String(err);
+    const lower = raw.toLowerCase();
+    const isQuotaError =
+      lower.includes('limit: 0') ||
+      lower.includes('free tier') ||
+      lower.includes('resource_exhausted') ||
+      /\b429\b/.test(raw);
+    if (isQuotaError) {
+      geminiQuotaBlockedUntil = Date.now() + 15 * 60 * 1000;
+    }
+    const isTimeout = lower.includes('timeout') || lower.includes('abort');
+    const formatted = formatGeminiError(err);
+    const refKind = isTimeout
+      ? 'TIMEOUT'
+      : isQuotaError
+      ? 'HTTP_429'
+      : formatted.status >= 400 && formatted.status < 600
+      ? `HTTP_${formatted.status}`
+      : 'ERROR';
+    throw {
+      provider: 'gemini',
+      status: formatted.status,
+      message: formatted.message,
+      refCode: buildRefCode('gemini', refKind),
+      isQuotaError,
+      isTimeout,
+    } satisfies ProviderError;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function stripDataUrlPrefix(raw: string): { base64: string; mimeType?: string } {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i);
+  if (match) {
+    return { mimeType: match[1].toLowerCase(), base64: match[2].trim() };
+  }
+  return { base64: trimmed };
+}
+
+function normalizeFlux3Dimensions(
+  effectiveRatio: '1:1' | '3:4' | '4:3' | '9:16' | '16:9'
+): { width: number; height: number } {
+  const raw = RATIO_TO_DIMENSIONS[effectiveRatio] || RATIO_TO_DIMENSIONS['3:4'];
+  const clampStep16 = (v: number) => Math.max(512, Math.min(1568, Math.round(v / 16) * 16));
+  let width = clampStep16(raw.width);
+  let height = clampStep16(raw.height);
+  const maxPixels = 1_062_400;
+  while (width * height > maxPixels && (width > 512 || height > 512)) {
+    if (width >= height && width > 512) width -= 16;
+    else if (height > 512) height -= 16;
+  }
+  return { width, height };
+}
+
+function extractBase64FromNvidiaResponse(data: unknown): {
+  base64?: string;
+  mimeType?: string;
+  finishReasonError?: string;
+} {
+  if (!data || typeof data !== 'object') return {};
+  const body = data as Record<string, unknown>;
+
+  const tryValue = (val: unknown): { base64?: string; mimeType?: string } => {
+    if (typeof val === 'string' && val.trim().length > 20) {
+      return stripDataUrlPrefix(val);
+    }
+    if (val && typeof val === 'object') {
+      const obj = val as Record<string, unknown>;
+      for (const k of ['base64', 'b64_json', 'image', 'data']) {
+        if (typeof obj[k] === 'string' && (obj[k] as string).trim().length > 20) {
+          return stripDataUrlPrefix(obj[k] as string);
+        }
+      }
+    }
+    return {};
+  };
+
+  if (Array.isArray(body.artifacts) && body.artifacts[0] && typeof body.artifacts[0] === 'object') {
+    const first = body.artifacts[0] as Record<string, unknown>;
+    const reason = String(first.finishReason || first.finish_reason || '').toUpperCase();
+    if (reason && reason !== 'SUCCESS') {
+      return { finishReasonError: reason };
+    }
+    const found = tryValue(first);
+    if (found.base64) return found;
+  }
+
+  if (Array.isArray(body.data) && body.data[0]) {
+    const found = tryValue(body.data[0]);
+    if (found.base64) return found;
+  }
+
+  if (typeof body.image === 'string') {
+    const found = tryValue(body.image);
+    if (found.base64) return found;
+  }
+
+  if (Array.isArray(body.images) && body.images[0]) {
+    const found = tryValue(body.images[0]);
+    if (found.base64) return found;
+  }
+
+  if (Array.isArray(body.output) && body.output[0]) {
+    const found = tryValue(body.output[0]);
+    if (found.base64) return found;
+  } else if (typeof body.output === 'string') {
+    const found = tryValue(body.output);
+    if (found.base64) return found;
+  }
+
+  return {};
+}
+
+function stripPersonWords(text: string): string {
+  return text
+    .replace(/\b(no\s+human\s+faces?|no\s+faces?|human\s+faces?|draped\s+on(?:\s+a|\s+an|\s+the)?|worn\s+by(?:\s+a|\s+an|\s+the)?|wearing|person|persons|people|woman|women|lady|ladies|girls?|man|men|boys?|models?|mannequins?|body|bodies|faces?|nude|nudity|naked|nsfw|skin|torso|bust|waist)\b/gi, '')
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\b(?:with|by|on|in|of|for|a|an|the)\s*(?=[,.;:]|$)/gi, '')
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, '')
+    .trim();
+}
+
+function detectSimpleColorWord(promptText: string): string {
+  const p = promptText.toLowerCase();
+  if (p.includes('navy')) return 'navy blue';
+  if (p.includes('royal blue') || p.includes('blue') || p.includes('indigo')) return 'royal blue';
+  if (p.includes('emerald') || p.includes('bottle green') || p.includes('green')) return 'emerald green';
+  if (p.includes('mustard') || p.includes('yellow') || p.includes('turmeric')) return 'mustard yellow';
+  if (p.includes('magenta') || p.includes('rani') || p.includes('pink') || p.includes('rose')) return 'pink';
+  if (p.includes('purple') || p.includes('violet') || p.includes('plum')) return 'purple';
+  if (p.includes('maroon') || p.includes('wine') || p.includes('burgundy')) return 'maroon';
+  if (p.includes('black') || p.includes('charcoal') || p.includes('obsidian')) return 'black';
+  if (p.includes('ivory') || p.includes('cream') || p.includes('white')) return 'ivory cream';
+  if (p.includes('orange') || p.includes('saffron') || p.includes('rust')) return 'orange';
+  if (p.includes('teal') || p.includes('turquoise') || p.includes('cyan')) return 'teal';
+  if (p.includes('gold') && !p.includes('red')) return 'golden';
+  return 'red';
+}
+
+function buildFabricFlatLayPrompt(rawUserPrompt: string): string {
+  const cleaned = stripPersonWords(rawUserPrompt) || `${detectSimpleColorWord(rawUserPrompt)} silk fabric with gold floral border pattern`;
+  return `${cleaned}, folded silk saree fabric flat lay on a plain surface, full border and pallu visible, studio light, plain background, textile product photography`;
+}
+
+async function callNvidiaGenaiEndpoint(
+  endpointUrl: string,
+  providerLabel: Exclude<ProviderTag, 'gemini'>,
+  payload: Record<string, unknown>,
+  timeoutMs: number
+): Promise<ProviderGenerationResult> {
+  if (!nvidiaApiKey) {
+    throw {
+      provider: providerLabel,
+      status: 503,
+      message: `${providerLabel} is not configured.`,
+      refCode: 'nvidia_key:missing',
+    } satisfies ProviderError;
+  }
+
+  try {
+    const apiRes = await fetchJsonWithTimeout(
+      endpointUrl,
+      {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          authorization: `Bearer ${nvidiaApiKey}`,
+        },
+        body: JSON.stringify(payload),
+      },
+      timeoutMs
+    );
+
+    if (!apiRes.ok) {
+      const status = apiRes.status;
+      console.error(
+        `[AI Generate] ${providerLabel} HTTP ${status} raw body:`,
+        apiRes.rawText.replace(/(sk-|nvapi-|AIza|key=)[A-Za-z0-9_\-.]+/gi, '[redacted]').slice(0, 1500)
+      );
+
+      let detail = '';
+      let validationField = '';
+      if (apiRes.data && typeof apiRes.data === 'object') {
+        const bodyObj = apiRes.data as Record<string, unknown>;
+        if (status === 422 && Array.isArray(bodyObj.detail) && bodyObj.detail[0] && typeof bodyObj.detail[0] === 'object') {
+          const firstIssue = bodyObj.detail[0] as Record<string, unknown>;
+          if (Array.isArray(firstIssue.loc) && firstIssue.loc.length > 0) {
+            const lastLoc = String(firstIssue.loc[firstIssue.loc.length - 1] ?? '');
+            const cleanLoc = lastLoc.replace(/[^a-zA-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32);
+            if (cleanLoc) validationField = cleanLoc;
+          }
+          detail = String(firstIssue.msg || JSON.stringify(bodyObj.detail));
+        } else {
+          detail = String(bodyObj.detail || bodyObj.title || bodyObj.error || '');
+        }
+      }
+      if (!detail) detail = apiRes.rawText;
+
+      const isFiltered = /content_filtered|nsfw|safety|moderated/i.test(detail);
+      const isQuotaError =
+        status === 402 || status === 429 || /credit|quota|billing|insufficient|limit/i.test(detail);
+      const refKind = status === 422 && validationField ? `HTTP_422_${validationField}` : `HTTP_${status}`;
+      throw {
+        provider: providerLabel,
+        status: status >= 400 && status < 600 ? status : 502,
+        message: `HTTP ${status}: ${sanitizeUpstreamText(detail)}`,
+        refCode: buildRefCode(providerLabel, refKind),
+        validationField: status === 422 && validationField ? validationField : undefined,
+        isQuotaError,
+        isFiltered,
+      } satisfies ProviderError;
+    }
+
+    const extracted = extractBase64FromNvidiaResponse(apiRes.data);
+    if (extracted.finishReasonError) {
+      const reasonToken = sanitizeFinishReasonToken(extracted.finishReasonError);
+      const isFiltered = /CONTENT_FILTERED|SAFETY|NSFW|MODERATION/i.test(reasonToken);
+      throw {
+        provider: providerLabel,
+        status: 502,
+        message: `finishReason: ${sanitizeUpstreamText(extracted.finishReasonError)}`,
+        refCode: buildRefCode(providerLabel, reasonToken),
+        isFiltered,
+      } satisfies ProviderError;
+    }
+
+    if (!extracted.base64) {
+      throw {
+        provider: providerLabel,
+        status: 502,
+        message: 'No image data returned.',
+        refCode: buildRefCode(providerLabel, 'NO_IMAGE'),
+      } satisfies ProviderError;
+    }
+
+    return {
+      base64: extracted.base64,
+      mimeType: extracted.mimeType || 'image/jpeg',
+      provider: providerLabel,
+    };
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'provider' in err && 'refCode' in err) {
+      throw err;
+    }
+    const raw = err instanceof Error ? err.message : String(err);
+    const isTimeout = /abort|timeout/i.test(raw);
+    throw {
+      provider: providerLabel,
+      status: isTimeout ? 504 : 502,
+      message: isTimeout ? `Timed out after ${timeoutMs}ms` : sanitizeUpstreamText(raw),
+      refCode: buildRefCode(providerLabel, isTimeout ? 'TIMEOUT' : 'ERROR'),
+      isTimeout,
+    } satisfies ProviderError;
+  }
+}
+
+const NVIDIA_FLUX3_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux-3-image-klein';
+const NVIDIA_FLUX2_URL = 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.2-klein-4b';
+
+function redactSecretLikeText(raw: string): string {
+  let out = raw.replace(/(sk-|nvapi-|AIza|key=|Bearer\s+)[A-Za-z0-9_\-.]+/gi, '[redacted]');
+  for (const secret of cfSecretsToRedact) {
+    if (secret && secret.length > 5) {
+      out = out.split(secret).join(secret === cloudflareAccountId ? '[account]' : '[redacted]');
+    }
+  }
+  return out.slice(0, 1200);
+}
+
+function extractBase64FromCloudflareJson(data: unknown): { base64?: string; mimeType?: string } {
+  if (!data || typeof data !== 'object') return {};
+  const body = data as Record<string, unknown>;
+
+  const tryStr = (val: unknown): { base64?: string; mimeType?: string } => {
+    if (typeof val === 'string' && val.trim().length > 20) {
+      return stripDataUrlPrefix(val);
+    }
+    return {};
+  };
+
+  if (body.result && typeof body.result === 'object') {
+    const resObj = body.result as Record<string, unknown>;
+    const fromImage = tryStr(resObj.image);
+    if (fromImage.base64) return fromImage;
+    const fromB64 = tryStr(resObj.base64);
+    if (fromB64.base64) return fromB64;
+  }
+
+  const fromResultStr = tryStr(body.result);
+  if (fromResultStr.base64) return fromResultStr;
+
+  const fromImageTop = tryStr(body.image);
+  if (fromImageTop.base64) return fromImageTop;
+
+  if (Array.isArray(body.artifacts) && body.artifacts[0] && typeof body.artifacts[0] === 'object') {
+    const first = body.artifacts[0] as Record<string, unknown>;
+    const fromArt = tryStr(first.base64);
+    if (fromArt.base64) return fromArt;
+  }
+
+  return {};
+}
+
+async function callCloudflareWorkersAi(
+  modelPath: string,
+  providerLabel: 'cloudflare_klein' | 'cloudflare_schnell' | 'cloudflare_sdxl',
+  bodyOrForm: FormData | Record<string, unknown>,
+  timeoutMs: number
+): Promise<ProviderGenerationResult> {
+  if (!isCloudflareConfigured) {
+    throw {
+      provider: providerLabel,
+      status: 503,
+      message: 'Cloudflare secrets not configured.',
+      refCode: 'cloudflare:secrets_missing',
+    } satisfies ProviderError;
+  }
+
+  const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cloudflareAccountId)}/ai/run/${modelPath}`;
+  const isFormData = bodyOrForm instanceof FormData;
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${cloudflareApiToken}`,
+  };
+  // CRITICAL: Do NOT set Content-Type manually for FormData so fetch adds the multipart boundary.
+  if (!isFormData) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: isFormData ? bodyOrForm : JSON.stringify(bodyOrForm),
+      signal: controller.signal,
+    });
+
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+
+    if (!res.ok) {
+      const errText = await res.text();
+      console.error(
+        `[AI Generate] ${providerLabel} HTTP ${res.status} raw body:`,
+        redactSecretLikeText(errText)
+      );
+      throw {
+        provider: providerLabel,
+        status: res.status >= 400 && res.status < 600 ? res.status : 502,
+        message: `HTTP ${res.status}`,
+        refCode: buildRefCode(providerLabel, `HTTP_${res.status}`),
+        isQuotaError: res.status === 402 || res.status === 429,
+      } satisfies ProviderError;
+    }
+
+    if (contentType.startsWith('image/')) {
+      const arrBuf = await res.arrayBuffer();
+      if (arrBuf.byteLength < 2048 || arrBuf.byteLength > 15 * 1024 * 1024) {
+        throw {
+          provider: providerLabel,
+          status: 502,
+          message: `Invalid binary image size: ${arrBuf.byteLength}`,
+          refCode: buildRefCode(providerLabel, 'BLANK_IMAGE'),
+        } satisfies ProviderError;
+      }
+      const mimeType = contentType.split(';')[0].trim();
+      return {
+        base64: Buffer.from(arrBuf).toString('base64'),
+        mimeType: mimeType.startsWith('image/') ? mimeType : 'image/png',
+        provider: providerLabel,
+      };
+    }
+
+    const rawText = await res.text();
+    let parsedJson: unknown = null;
+    try {
+      parsedJson = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      parsedJson = null;
+    }
+
+    const extracted = extractBase64FromCloudflareJson(parsedJson);
+    if (!extracted.base64) {
+      console.error(
+        `[AI Generate] ${providerLabel} returned unexpected JSON shape:`,
+        redactSecretLikeText(rawText)
+      );
+      throw {
+        provider: providerLabel,
+        status: 502,
+        message: 'No image data returned.',
+        refCode: buildRefCode(providerLabel, 'NO_IMAGE'),
+      } satisfies ProviderError;
+    }
+
+    return {
+      base64: extracted.base64,
+      mimeType: extracted.mimeType || 'image/jpeg',
+      provider: providerLabel,
+    };
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'provider' in err && 'refCode' in err) {
+      throw err;
+    }
+    const raw = err instanceof Error ? err.message : String(err);
+    const isTimeout = /abort|timeout/i.test(raw);
+    throw {
+      provider: providerLabel,
+      status: isTimeout ? 504 : 502,
+      message: isTimeout ? `Timed out after ${timeoutMs}ms` : redactSecretLikeText(raw),
+      refCode: buildRefCode(providerLabel, isTimeout ? 'TIMEOUT' : 'ERROR'),
+      isTimeout,
+    } satisfies ProviderError;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 app.post('/api/ai/generate', async (req: Request, res: Response): Promise<void> => {
   const startTime = Date.now();
   const parsed = generateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ success: false, error: 'Please provide a saree description between 5 and 800 characters.' });
+    return;
+  }
+
+  if (!isGenerationCapConfigured) {
+    res.status(503).json({
+      success: false,
+      usage: getGenerationUsage(),
+      refCodes: ['cap:missing'],
+      error: 'Image generation is disabled because the server daily cap (AI_GENERATION_CAP) is not configured.',
+    });
     return;
   }
 
@@ -834,80 +1553,62 @@ app.post('/api/ai/generate', async (req: Request, res: Response): Promise<void> 
       success: false,
       limitReached: true,
       usage: getGenerationUsage(),
+      refCodes: ['cap:limit_reached'],
       error: `Daily generation limit reached (${generationCountToday}/${AI_GENERATION_CAP}). Please try again tomorrow.`,
     });
     return;
   }
 
-  if (!ai) {
+  const refCodes: string[] = [];
+  if (!isCloudflareConfigured) refCodes.push('cloudflare:secrets_missing');
+  if (!isNvidiaConfigured) refCodes.push('nvidia_key:missing');
+  if (!isGeminiConfigured) refCodes.push('gemini_key:missing');
+
+  if (!isAnyImageProviderConfigured) {
+    console.error(`[AI Generate] No provider keys configured (${refCodes.join(', ')})`);
     res.status(503).json({
       success: false,
       usage: getGenerationUsage(),
-      error: 'Image generation is currently unavailable because the server has no configured API key.',
+      refCodes,
+      error: PUBLIC_GENERATION_ERROR,
     });
     return;
   }
 
-  const { prompt, aspectRatio = '3:4', negativePrompt } = parsed.data;
-  const effectiveRatio = aspectRatio === '4:5' ? '3:4' : aspectRatio;
+  const { prompt, aspectRatio = '3:4' } = parsed.data;
+  const effectiveRatio = (aspectRatio === '4:5' ? '3:4' : aspectRatio) as '1:1' | '3:4' | '4:3' | '9:16' | '16:9';
+  const { width, height } = normalizeFlux3Dimensions(effectiveRatio);
 
-  const systemInstruction =
-    "Full-length Indian handloom saree draped on a studio mannequin, plain warm-beige backdrop, soft natural daylight, realistic silk sheen, clearly visible woven zari border and pallu, sharp textile thread detail, no text, no watermark, no human faces.";
-  const finalPrompt = `${systemInstruction} Subject: ${prompt}. Avoid: ${negativePrompt || 'distorted borders, text, watermarks, faces, blurry texture'}.`;
-  const modelName = process.env.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-lite-image';
+  const fabricPrompt = buildFabricFlatLayPrompt(prompt).slice(0, MAX_NVIDIA_PROMPT_CHARS);
 
-  try {
-    generationCountToday += 1;
+  const overallDeadline = Date.now() + GENERATION_OVERALL_DEADLINE_MS;
+  const getAttemptTimeout = (capMs: number) => {
+    const remaining = overallDeadline - Date.now();
+    if (remaining < MIN_REMAINING_FOR_ATTEMPT_MS) return 0;
+    return Math.min(capMs, remaining);
+  };
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 35000);
+  generationCountToday += 1;
+  const errors: ProviderError[] = [];
 
-    let interaction: { output_image?: { data?: string; mime_type?: string } };
-    try {
-      interaction = (await ai.interactions.create(
-        {
-          model: modelName,
-          input: finalPrompt,
-          response_format: {
-            type: 'image',
-            aspect_ratio: effectiveRatio as '1:1' | '3:4' | '4:3' | '9:16' | '16:9',
-          },
-          store: false,
-        } as Parameters<typeof ai.interactions.create>[0],
-        { signal: controller.signal }
-      )) as unknown as { output_image?: { data?: string; mime_type?: string } };
-    } finally {
-      clearTimeout(timeoutId);
-    }
-
-    const base64 = interaction?.output_image?.data;
-    if (!base64) {
-      generationCountToday = Math.max(0, generationCountToday - 1);
-      res.status(502).json({
-        success: false,
-        usage: getGenerationUsage(),
-        error: 'The image generator returned no image for this prompt. Please try rephrasing your description.',
-      });
-      return;
-    }
-
-    const check = await verifyImageNotBlankOrBlack(base64);
+  const tryAcceptResult = async (result: ProviderGenerationResult): Promise<boolean> => {
+    const check = await verifyImageNotBlankOrBlack(result.base64);
     if (!check.ok) {
-      generationCountToday = Math.max(0, generationCountToday - 1);
-      res.status(502).json({
-        success: false,
-        usage: getGenerationUsage(),
-        error: check.reason || 'Generated image failed quality validation.',
-      });
-      return;
+      const reason = check.reason || 'Returned image failed validation.';
+      console.error(`[AI Generate] ${result.provider} rejected output: ${reason}`);
+      const refCode = buildRefCode(result.provider, 'BLANK_IMAGE');
+      refCodes.push(refCode);
+      errors.push({ provider: result.provider, status: 502, message: reason, refCode });
+      return false;
     }
-
-    const mimeType = interaction?.output_image?.mime_type || check.mimeType || 'image/png';
+    const mimeType = check.mimeType || result.mimeType || 'image/png';
     const meta = extractColorMetaFromPrompt(prompt);
-
+    const providerName = PROVIDER_DISPLAY_NAMES[result.provider];
+    console.log(`[AI Generate] Success via ${providerName} (${Date.now() - startTime}ms)`);
     res.json({
       success: true,
-      imageUrl: `data:${mimeType};base64,${base64}`,
+      imageUrl: `data:${mimeType};base64,${result.base64}`,
+      provider: providerName,
       colorName: meta.colorName,
       colorHex: meta.colorHex,
       fabric: meta.fabric,
@@ -915,13 +1616,252 @@ app.post('/api/ai/generate', async (req: Request, res: Response): Promise<void> 
       durationMs: Date.now() - startTime,
       usage: getGenerationUsage(),
     });
-  } catch (err: unknown) {
-    // Refund count on upstream failure/quota rejection so users aren't blocked by failed calls
+    return true;
+  };
+
+  const recordFailure = (label: string, err: unknown): ProviderError => {
+    const pErr =
+      err && typeof err === 'object' && 'refCode' in err
+        ? (err as ProviderError)
+        : ({
+            provider: 'cloudflare_klein',
+            status: 502,
+            message: err instanceof Error ? err.message : String(err),
+            refCode: `${label}:ERROR`,
+          } satisfies ProviderError);
+    console.error(`[AI Generate] ${label} failed (${pErr.refCode}): ${pErr.message}`);
+    refCodes.push(pErr.refCode);
+    errors.push(pErr);
+    return pErr;
+  };
+
+  const OPTIONAL_OMITTABLE_FIELDS = new Set(['mode', 'cfg_scale', 'samples', 'steps', 'width', 'height']);
+
+  const callNvidiaWithAutoOmit422 = async (
+    endpointUrl: string,
+    providerLabel: 'flux2' | 'flux3',
+    payload: Record<string, unknown>,
+    maxTimeoutMs: number
+  ): Promise<ProviderGenerationResult> => {
+    const tFirst = getAttemptTimeout(maxTimeoutMs);
+    try {
+      return await callNvidiaGenaiEndpoint(endpointUrl, providerLabel, payload, tFirst);
+    } catch (err: unknown) {
+      const pErr = err as ProviderError;
+      const field = pErr.validationField;
+      if (
+        pErr.status === 422 &&
+        field &&
+        OPTIONAL_OMITTABLE_FIELDS.has(field) &&
+        Object.prototype.hasOwnProperty.call(payload, field)
+      ) {
+        const tRetry = getAttemptTimeout(maxTimeoutMs);
+        if (tRetry > 0) {
+          console.error(
+            `[AI Generate] ${providerLabel} returned 422 for optional field "${field}" (${pErr.refCode}); retrying once without "${field}".`
+          );
+          const trimmedPayload = { ...payload };
+          delete trimmedPayload[field];
+          return await callNvidiaGenaiEndpoint(endpointUrl, providerLabel, trimmedPayload, tRetry);
+        }
+      }
+      throw err;
+    }
+  };
+
+  try {
+    // 1–3. Cloudflare Workers AI FIRST (when both secrets are configured)
+    if (isCloudflareConfigured) {
+      // 1) @cf/black-forest-labs/flux-2-klein-4b — multipart FormData first, retry once with JSON on 4xx (35s max)
+      const tCfKlein = getAttemptTimeout(35_000);
+      if (tCfKlein > 0) {
+        try {
+          const form = new FormData();
+          form.append('prompt', fabricPrompt);
+          form.append('width', String(width));
+          form.append('height', String(height));
+          const rCf1 = await callCloudflareWorkersAi(
+            '@cf/black-forest-labs/flux-2-klein-4b',
+            'cloudflare_klein',
+            form,
+            tCfKlein
+          );
+          if (await tryAcceptResult(rCf1)) return;
+        } catch (err: unknown) {
+          const pErr = recordFailure('cloudflare_klein', err);
+          if (pErr.status >= 400 && pErr.status < 500) {
+            const tCfKleinJson = getAttemptTimeout(35_000);
+            if (tCfKleinJson > 0) {
+              try {
+                const rCf1Json = await callCloudflareWorkersAi(
+                  '@cf/black-forest-labs/flux-2-klein-4b',
+                  'cloudflare_klein',
+                  { prompt: fabricPrompt, width, height },
+                  tCfKleinJson
+                );
+                if (await tryAcceptResult(rCf1Json)) return;
+              } catch (jsonErr: unknown) {
+                recordFailure('cloudflare_klein_json', jsonErr);
+              }
+            }
+          }
+        }
+      } else {
+        refCodes.push('cloudflare_klein:SKIPPED_DEADLINE');
+      }
+
+      // 2) @cf/black-forest-labs/flux-1-schnell — JSON { prompt, steps: 4 } (35s max)
+      const tCfSchnell = getAttemptTimeout(35_000);
+      if (tCfSchnell > 0) {
+        try {
+          const rCf2 = await callCloudflareWorkersAi(
+            '@cf/black-forest-labs/flux-1-schnell',
+            'cloudflare_schnell',
+            { prompt: fabricPrompt, steps: 4 },
+            tCfSchnell
+          );
+          if (await tryAcceptResult(rCf2)) return;
+        } catch (err: unknown) {
+          recordFailure('cloudflare_schnell', err);
+        }
+      } else {
+        refCodes.push('cloudflare_schnell:SKIPPED_DEADLINE');
+      }
+
+      // 3) @cf/stabilityai/stable-diffusion-xl-base-1.0 — JSON { prompt, width, height, num_steps: 20 } (35s max)
+      const tCfSdxl = getAttemptTimeout(35_000);
+      if (tCfSdxl > 0) {
+        try {
+          const rCf3 = await callCloudflareWorkersAi(
+            '@cf/stabilityai/stable-diffusion-xl-base-1.0',
+            'cloudflare_sdxl',
+            { prompt: fabricPrompt, width, height, num_steps: 20 },
+            tCfSdxl
+          );
+          if (await tryAcceptResult(rCf3)) return;
+        } catch (err: unknown) {
+          recordFailure('cloudflare_sdxl', err);
+        }
+      } else {
+        refCodes.push('cloudflare_sdxl:SKIPPED_DEADLINE');
+      }
+    }
+
+    // 4–5. NVIDIA fallback
+    if (isNvidiaConfigured) {
+      // 4) NVIDIA flux2 — NO cfg_scale, NO seed, timeout 25s
+      const tFlux2 = getAttemptTimeout(25_000);
+      if (tFlux2 > 0) {
+        try {
+          const r4 = await callNvidiaWithAutoOmit422(
+            NVIDIA_FLUX2_URL,
+            'flux2',
+            {
+              mode: 'base',
+              prompt: fabricPrompt,
+              width,
+              height,
+              samples: 1,
+              steps: 4,
+            },
+            25_000
+          );
+          if (await tryAcceptResult(r4)) return;
+        } catch (err: unknown) {
+          recordFailure('flux2', err);
+        }
+      } else {
+        refCodes.push('flux2:SKIPPED_DEADLINE');
+      }
+
+      // 5) NVIDIA flux3 — NO seed, timeout 20s (one unwrapped simple retry only if CONTENT_FILTERED)
+      const tFlux3 = getAttemptTimeout(20_000);
+      if (tFlux3 > 0) {
+        const flux3Start = Date.now();
+        try {
+          const r5 = await callNvidiaWithAutoOmit422(
+            NVIDIA_FLUX3_URL,
+            'flux3',
+            {
+              prompt: fabricPrompt,
+              width,
+              height,
+              cfg_scale: 3.5,
+              samples: 1,
+              steps: 20,
+            },
+            20_000
+          );
+          if (await tryAcceptResult(r5)) return;
+        } catch (err: unknown) {
+          const pErr = recordFailure('flux3', err);
+          const flux3Elapsed = Date.now() - flux3Start;
+          if (pErr.isFiltered && flux3Elapsed < 15_000) {
+            const tFlux3Retry = getAttemptTimeout(15_000);
+            if (tFlux3Retry > 0) {
+              try {
+                const r5Retry = await callNvidiaWithAutoOmit422(
+                  NVIDIA_FLUX3_URL,
+                  'flux3',
+                  {
+                    prompt: EXACT_SIMPLE_RETRY_PROMPT,
+                    width,
+                    height,
+                    cfg_scale: 3.5,
+                    samples: 1,
+                    steps: 20,
+                  },
+                  15_000
+                );
+                if (await tryAcceptResult(r5Retry)) return;
+              } catch (retryErr: unknown) {
+                recordFailure('flux3_retry', retryErr);
+              }
+            }
+          }
+        }
+      } else {
+        refCodes.push('flux3:SKIPPED_DEADLINE');
+      }
+    }
+
+    // 6. Gemini image LAST — timeout 25s, skip while quota-blocked
+    if (isGeminiConfigured) {
+      if (Date.now() < geminiQuotaBlockedUntil) {
+        refCodes.push('gemini:QUOTA_BLOCKED');
+      } else {
+        const tGemini = getAttemptTimeout(25_000);
+        if (tGemini > 0) {
+          try {
+            const r6 = await generateWithGemini(fabricPrompt, effectiveRatio, tGemini);
+            if (await tryAcceptResult(r6)) return;
+          } catch (err: unknown) {
+            recordFailure('gemini', err);
+          }
+        } else {
+          refCodes.push('gemini:SKIPPED_DEADLINE');
+        }
+      }
+    }
+
+    // All routes failed or deadline reached — refund daily count and return clean error + safe refCodes
     generationCountToday = Math.max(0, generationCountToday - 1);
-    const { status, message } = formatGeminiError(err);
-    res.status(status).json({
+    const anyTimeout = errors.some((e) => e.isTimeout || e.status === 504);
+    console.error(`[AI Generate] All routes failed. refCodes=[${refCodes.join(', ')}]`);
+
+    res.status(anyTimeout ? 504 : 503).json({
       success: false,
-      error: message,
+      error: PUBLIC_GENERATION_ERROR,
+      refCodes,
+      usage: getGenerationUsage(),
+    });
+  } catch (err: unknown) {
+    generationCountToday = Math.max(0, generationCountToday - 1);
+    console.error('[AI Generate] Unexpected error:', err instanceof Error ? err.message : String(err));
+    res.status(503).json({
+      success: false,
+      error: PUBLIC_GENERATION_ERROR,
+      refCodes: refCodes.length > 0 ? refCodes : ['server:ERROR'],
       usage: getGenerationUsage(),
     });
   }
@@ -1264,6 +2204,7 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1271,17 +2212,48 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    app.use('/api', (_req: Request, res: Response) => {
+      res.status(404).json({ error: 'API endpoint not found.' });
+    });
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-store');
+          }
+        },
+      })
+    );
+    app.use('/assets', (_req: Request, res: Response) => {
+      res.status(404).type('text/plain').send('Asset not found');
+    });
     app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      if (!fs.existsSync(indexHtmlPath)) {
+        res
+          .status(503)
+          .type('html')
+          .send(
+            '<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:32px;text-align:center"><h1>Build output missing</h1><p>Please rebuild and publish the application.</p></body></html>'
+          );
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(indexHtmlPath);
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Digital Handloom Design Network server running on http://localhost:${PORT}`);
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Digital Handloom Design Network server running on http://0.0.0.0:${PORT}`);
+  });
+  server.on('error', (err) => {
+    console.error('Server listen error:', err);
+    process.exit(1);
   });
 }
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err);
+  process.exit(1);
 });

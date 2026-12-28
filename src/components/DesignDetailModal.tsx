@@ -2,6 +2,7 @@ import React from 'react';
 import { BookOpen, Award, X, Sparkles, FileDown } from 'lucide-react';
 import { SareeDesign } from '../types';
 import { exportDesignSheetPdf } from '../services/pdf';
+import { SareeImage } from './SareeImage';
 
 interface DesignDetailModalProps {
   isOpen: boolean;
@@ -43,10 +44,13 @@ export const DesignDetailModal: React.FC<DesignDetailModalProps> = ({
           
           {/* Top Summary Banner */}
           <div className="flex items-center space-x-4 bg-[#F5EBDD] p-4 rounded-2xl border border-[#E4D3B0]">
-            <img
+            <SareeImage
               src={design.currentImageUrl || design.originalImageUrl}
               alt={design.title}
-              className="w-20 h-28 object-cover rounded-xl border border-[#C9A24B] shadow"
+              designName={design.title}
+              colorHex={design.currentColor?.hex}
+              compact
+              className="w-20 h-28 object-cover rounded-xl border border-[#C9A24B] shadow shrink-0"
             />
             <div className="space-y-1">
               <h4 className="font-serif text-base font-bold text-[#4A1020]">{design.title}</h4>

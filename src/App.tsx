@@ -32,6 +32,7 @@ import { DEFAULT_BORDER_CONFIG, recolourSaree, downloadImageAsFormat } from './s
 import { ApiService, GenerationUsage } from './services/api';
 import { exportDesignSheetPdf } from './services/pdf';
 import { Language } from './i18n/translations';
+import { checkImageUrlValidAndNotBlack } from './components/SareeImage';
 
 const ACTIVE_STATE_KEY = 'handloom_active_state_v2';
 
@@ -92,20 +93,7 @@ function isValidImageUrl(url?: string | null): boolean {
 }
 
 function verifyImageLoads(url: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    const timer = setTimeout(() => resolve(false), 12000);
-    img.onload = () => {
-      clearTimeout(timer);
-      resolve(img.naturalWidth > 0 && img.naturalHeight > 0);
-    };
-    img.onerror = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    img.src = url;
-  });
+  return checkImageUrlValidAndNotBlack(url);
 }
 
 function stableBorderKey(cfg?: BorderConfig): string {
@@ -155,8 +143,11 @@ export default function App() {
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [generationStep, setGenerationStep] = useState<number>(0);
   const [generationError, setGenerationError] = useState<string | null>(null);
+  const [generationRefCodes, setGenerationRefCodes] = useState<string[]>([]);
+  const [lastGeneratedProvider, setLastGeneratedProvider] = useState<string | null>(null);
   const [generationNotice, setGenerationNotice] = useState<string | null>(null);
   const [generationUsage, setGenerationUsage] = useState<GenerationUsage | null>(null);
+  const [configNotice, setConfigNotice] = useState<string | null>(null);
 
   // Modals
   const [isMaskEditorOpen, setIsMaskEditorOpen] = useState<boolean>(false);
@@ -249,22 +240,78 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
 
-    ApiService.fetchGenerationUsage().then((u) => {
-      if (!cancelled && u) setGenerationUsage(u);
-    });
+    ApiService.checkHealth()
+      .then((health) => {
+        if (cancelled) return;
+        if (health?.usage) setGenerationUsage(health.usage);
+        if (health?.configStatus && !health.configStatus.configured && health.configStatus.message) {
+          setConfigNotice(health.configStatus.message);
+        } else if (health?.status === 'offline') {
+          setConfigNotice(
+            'Backend services are temporarily unavailable. Homepage, Gallery, and client-side Colour Studio recolouring remain usable.'
+          );
+        }
+      })
+      .catch(() => {
+        // Keep studio working even if health check fails
+      });
 
     StorageRepo.init()
       .then(async () => {
         const stored = await StorageRepo.getAllDesigns();
         if (cancelled) return;
 
-        // Filter out broken/empty/stub designs so failed renders never resurface as Active
-        const validStored = (stored || []).filter(
-          (d) => d && isValidImageUrl(d.originalImageUrl)
-        );
+        // Filter out broken/empty/stub designs and normalize legacy IndexedDB rows
+        const normalizedStored = (stored || [])
+          .filter((d) => d && typeof d.id === 'string' && isValidImageUrl(d.originalImageUrl))
+          .map((d) => ({
+            ...d,
+            title: typeof d.title === 'string' && d.title.trim() ? d.title : 'Handloom Saree Design',
+            prompt: typeof d.prompt === 'string' ? d.prompt : '',
+            fabric: typeof d.fabric === 'string' && d.fabric.trim() ? d.fabric : 'Silk',
+            region: typeof d.region === 'string' && d.region.trim() ? d.region : 'India',
+            motifs: Array.isArray(d.motifs) ? d.motifs : [],
+            variations: Array.isArray(d.variations) ? d.variations : [],
+            authenticityScore: typeof d.authenticityScore === 'number' ? d.authenticityScore : 0,
+            createdAt: typeof d.createdAt === 'string' ? d.createdAt : new Date().toISOString(),
+            currentColor:
+              d.currentColor && typeof d.currentColor.hex === 'string' && typeof d.currentColor.name === 'string'
+                ? d.currentColor
+                : { name: 'Wine', hex: '#722F37' },
+          }));
 
-        const list = validStored.length > 0 ? validStored : STARTER_DESIGNS;
+        // Verify stored designs actually decode and are NOT legacy solid-black/blank images
+        const checkedDesigns: SareeDesign[] = [];
+        let purgedCount = 0;
+        for (const d of normalizedStored) {
+          const origOk = await checkImageUrlValidAndNotBlack(d.originalImageUrl);
+          if (!origOk) {
+            purgedCount += 1;
+            StorageRepo.deleteDesign(d.id).catch(() => {});
+            continue;
+          }
+          if (d.currentImageUrl && d.currentImageUrl !== d.originalImageUrl) {
+            const currOk =
+              isValidImageUrl(d.currentImageUrl) &&
+              (await checkImageUrlValidAndNotBlack(d.currentImageUrl));
+            if (!currOk) {
+              const repaired = { ...d, currentImageUrl: d.originalImageUrl };
+              checkedDesigns.push(repaired);
+              StorageRepo.saveDesign(repaired).catch(() => {});
+              continue;
+            }
+          }
+          checkedDesigns.push(d);
+        }
+        if (cancelled) return;
+
+        const list = checkedDesigns.length > 0 ? checkedDesigns : STARTER_DESIGNS;
         setDesigns(list);
+        if (purgedCount > 0) {
+          showToast(
+            `Removed ${purgedCount} corrupted blank ${purgedCount === 1 ? 'image' : 'images'} from your saved gallery.`
+          );
+        }
 
         let restoredDesign = list[0];
         let restoredPrompt = restoredDesign.prompt;
@@ -316,10 +363,14 @@ export default function App() {
         if (!cancelled) setStorageReady(true);
       });
 
-    const seenOnboarding = localStorage.getItem('handloom_onboarded');
-    if (!seenOnboarding) {
-      setIsOnboardingOpen(true);
-      localStorage.setItem('handloom_onboarded', 'true');
+    try {
+      const seenOnboarding = localStorage.getItem('handloom_onboarded');
+      if (!seenOnboarding) {
+        setIsOnboardingOpen(true);
+        localStorage.setItem('handloom_onboarded', 'true');
+      }
+    } catch {
+      // localStorage may be blocked in restricted browser contexts
     }
 
     return () => {
@@ -452,6 +503,7 @@ export default function App() {
   ) => {
     setIsGenerating(true);
     setGenerationError(null);
+    setGenerationRefCodes([]);
     setGenerationNotice(null);
     setGenerationStep(1);
 
@@ -468,8 +520,9 @@ export default function App() {
       }
 
       if (!res.success || !res.imageUrl || !isValidImageUrl(res.imageUrl)) {
+        setGenerationRefCodes(Array.isArray(res.refCodes) ? res.refCodes : []);
         setGenerationError(
-          res.error || 'Image generation failed. No image was saved to your gallery.'
+          res.error || 'Generation is unavailable right now. Please retry in a moment.'
         );
         return;
       }
@@ -477,6 +530,7 @@ export default function App() {
       setGenerationStep(3);
       const loadsCleanly = await verifyImageLoads(res.imageUrl);
       if (!loadsCleanly) {
+        setGenerationRefCodes(['client:DECODE_FAILED']);
         setGenerationError('The generated image could not be decoded. Nothing was saved to your gallery.');
         return;
       }
@@ -505,8 +559,8 @@ export default function App() {
         variations: [],
       };
 
-      const updated = [newDesign, ...designs];
-      setDesigns(updated);
+      setLastGeneratedProvider(res.provider || null);
+      setDesigns((prev) => [newDesign, ...prev]);
       setCurrentDesign(newDesign);
       setDisplayImageUrl(res.imageUrl);
       setPrompt(userPrompt);
@@ -517,11 +571,15 @@ export default function App() {
       setInspectionMode('off');
       setIsRecoloured(false);
       setLastProcessingTimeMs(null);
-      await StorageRepo.saveDesign(newDesign);
-      showToast('Generated new saree concept and added it to your gallery.');
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Network error during image generation.';
-      setGenerationError(message);
+      try {
+        await StorageRepo.saveDesign(newDesign);
+        showToast('Generated new saree concept and added it to your gallery.');
+      } catch {
+        showToast('Generated saree concept. Click Save to Gallery to retry saving.');
+      }
+    } catch {
+      setGenerationRefCodes(['client:UNEXPECTED']);
+      setGenerationError('Generation is unavailable right now. Please retry in a moment.');
     } finally {
       setIsGenerating(false);
       setGenerationStep(0);
@@ -602,11 +660,19 @@ export default function App() {
       variations: [...(currentDesign.variations || []), variation],
     };
 
-    const updatedDesigns = designs.map((d) => (d.id === updatedDesign.id ? updatedDesign : d));
-    setDesigns(updatedDesigns);
+    const existsInGallery = designs.some((d) => d.id === updatedDesign.id);
+    setDesigns((prev) =>
+      existsInGallery
+        ? prev.map((d) => (d.id === updatedDesign.id ? updatedDesign : d))
+        : [updatedDesign, ...prev]
+    );
     setCurrentDesign(updatedDesign);
-    await StorageRepo.saveDesign(updatedDesign);
-    showToast(`Saved "${activeColorName}" variation to your gallery.`);
+    try {
+      await StorageRepo.saveDesign(updatedDesign);
+      showToast(`Saved "${activeColorName}" ${existsInGallery ? 'variation ' : ''}to your gallery.`);
+    } catch {
+      showToast('Could not save to browser gallery storage. Please free space and retry.');
+    }
   };
 
   const handleSelectDesignFromGallery = (design: SareeDesign) => {
@@ -719,6 +785,28 @@ export default function App() {
         onToggleDark={() => setIsDark(!isDark)}
       />
 
+      {/* Non-blocking Server Configuration Banner (never exposes secrets) */}
+      {configNotice && (
+        <div
+          role="status"
+          className="bg-amber-50 dark:bg-[#2E1E16] border-b border-[#C9A24B]/60 text-[#4A1020] dark:text-[#F5EBDD] px-3 sm:px-6 lg:px-8 py-2.5"
+        >
+          <div className="max-w-7xl mx-auto flex items-start justify-between gap-3 text-xs">
+            <p className="leading-relaxed min-w-0 break-words">
+              <strong className="font-semibold">Setup Notice:</strong> {configNotice}
+            </p>
+            <button
+              type="button"
+              onClick={() => setConfigNotice(null)}
+              className="shrink-0 px-2 py-0.5 rounded border border-[#C9A24B]/60 hover:bg-black/5 dark:hover:bg-white/10 font-semibold cursor-pointer"
+              aria-label="Dismiss setup notice"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Container */}
       <main className="flex-1 w-full">
         {/* VIEW 1: HOME THREE-COLUMN WORKSPACE */}
@@ -734,7 +822,12 @@ export default function App() {
                   isGenerating={isGenerating}
                   generationStep={generationStep}
                   error={generationError}
-                  onClearError={() => setGenerationError(null)}
+                  refCodes={generationRefCodes}
+                  lastProvider={lastGeneratedProvider}
+                  onClearError={() => {
+                    setGenerationError(null);
+                    setGenerationRefCodes([]);
+                  }}
                   notice={generationNotice}
                   onClearNotice={() => setGenerationNotice(null)}
                   usage={generationUsage}

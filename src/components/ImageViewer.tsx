@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { BorderConfig, ComparisonInspectionMode, SareeDesign } from '../types';
 import { BORDER_PATTERN_META, BORDER_SIZE_META, METALLIC_FINISH_META } from '../services/colourEngine';
+import { SareeImage } from './SareeImage';
 
 export interface ImageViewerProps {
   currentDesign: SareeDesign;
@@ -316,9 +317,12 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
               <span className="w-5 h-5 rounded-full bg-[#4A1020] text-[#E3C77E] flex items-center justify-center font-bold text-[10px] flex-shrink-0">
                 A
               </span>
-              <img 
-                src={designA.currentImageUrl || designA.originalImageUrl} 
+              <SareeImage
+                src={designA.currentImageUrl || designA.originalImageUrl}
                 alt={designA.title}
+                designName={designA.title}
+                colorHex={designA.currentColor?.hex}
+                compact
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-lg object-cover border border-[#E4D3B0] flex-shrink-0"
               />
@@ -345,9 +349,12 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
               <span className="w-5 h-5 rounded-full bg-[#C9A24B] text-[#4A1020] flex items-center justify-center font-bold text-[10px] flex-shrink-0">
                 B
               </span>
-              <img 
-                src={designB.currentImageUrl || designB.originalImageUrl} 
+              <SareeImage
+                src={designB.currentImageUrl || designB.originalImageUrl}
                 alt={designB.title}
+                designName={designB.title}
+                colorHex={designB.currentColor?.hex}
+                compact
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-lg object-cover border border-[#E4D3B0] flex-shrink-0"
               />
@@ -539,9 +546,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
               onTouchMove={handleCompareSliderDrag}
             >
               {/* Left Side: Design A */}
-              <img
+              <SareeImage
                 src={designA.currentImageUrl || designA.originalImageUrl}
                 alt={designA.title}
+                designName={designA.title}
+                colorHex={designA.currentColor?.hex}
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-contain pointer-events-none"
               />
@@ -570,9 +579,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
                 className="absolute inset-0 overflow-hidden pointer-events-none"
                 style={{ clipPath: `polygon(${compareSliderPos}% 0, 100% 0, 100% 100%, ${compareSliderPos}% 100%)` }}
               >
-                <img
+                <SareeImage
                   src={designB.currentImageUrl || designB.originalImageUrl}
                   alt={designB.title}
+                  designName={designB.title}
+                  colorHex={designB.currentColor?.hex}
                   referrerPolicy="no-referrer"
                   className="absolute inset-0 w-full h-full object-contain"
                 />
@@ -612,9 +623,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
             <div className="relative w-full h-full flex flex-col sm:flex-row divide-y sm:divide-y-0 sm:divide-x divide-[#C9A24B]/40 overflow-hidden bg-[#EFE6D8] dark:bg-[#190F10]">
               {(mobileActiveCompareTab === 'both' || mobileActiveCompareTab === 'A') && (
                 <div className="relative flex-1 w-full h-full min-h-[240px] sm:min-h-0 overflow-hidden flex items-center justify-center p-2">
-                  <img
+                  <SareeImage
                     src={designA.currentImageUrl || designA.originalImageUrl}
                     alt={designA.title}
+                    designName={designA.title}
+                    colorHex={designA.currentColor?.hex}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-contain transition-transform duration-100"
                     style={{
@@ -637,9 +650,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
 
               {(mobileActiveCompareTab === 'both' || mobileActiveCompareTab === 'B') && (
                 <div className="relative flex-1 w-full h-full min-h-[240px] sm:min-h-0 overflow-hidden flex items-center justify-center p-2">
-                  <img
+                  <SareeImage
                     src={designB.currentImageUrl || designB.originalImageUrl}
                     alt={designB.title}
+                    designName={designB.title}
+                    colorHex={designB.currentColor?.hex}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-contain transition-transform duration-100"
                     style={{
@@ -668,9 +683,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
           <div className="relative w-full h-full grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[#C9A24B]/40 overflow-hidden bg-[#EFE6D8] dark:bg-[#190F10]">
             {/* LEFT PANE: Original Untouched Saree */}
             <div className="relative w-full h-full min-h-[240px] sm:min-h-[460px] overflow-hidden flex items-center justify-center p-2">
-              <img
+              <SareeImage
                 src={currentDesign.originalImageUrl}
                 alt={`Original ${currentDesign.title}`}
+                designName={currentDesign.title}
+                colorHex={currentDesign.currentColor?.hex}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-contain pointer-events-none transition-transform duration-100"
                 style={{
@@ -692,9 +709,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
 
             {/* RIGHT PANE: Current Recoloured / Border-Customized Version */}
             <div className="relative w-full h-full min-h-[240px] sm:min-h-[460px] overflow-hidden flex items-center justify-center p-2">
-              <img
+              <SareeImage
                 src={displayImageUrl}
                 alt={`Recoloured ${currentDesign.title}`}
+                designName={currentDesign.title}
+                colorHex={currentDesign.currentColor?.hex}
                 referrerPolicy="no-referrer"
                 className={`w-full h-full object-contain pointer-events-none transition-all duration-150 ${
                   isProcessing ? 'opacity-60 blur-xs' : 'opacity-100'
@@ -744,9 +763,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
             onClick={(e) => updateSplitFromPointer(e.clientX)}
           >
             {/* Background Layer: Original Design */}
-            <img
+            <SareeImage
               src={currentDesign.originalImageUrl}
               alt="Original Saree Design"
+              designName={currentDesign.title}
+              colorHex={currentDesign.currentColor?.hex}
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full object-cover pointer-events-none transition-transform duration-100"
               style={{
@@ -762,9 +783,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
               className="absolute inset-0 overflow-hidden pointer-events-none"
               style={{ clipPath: `polygon(${splitPosition}% 0, 100% 0, 100% 100%, ${splitPosition}% 100%)` }}
             >
-              <img
+              <SareeImage
                 src={displayImageUrl}
                 alt="Recoloured Saree Design"
+                designName={currentDesign.title}
+                colorHex={currentDesign.currentColor?.hex}
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover transition-transform duration-100"
                 style={{
@@ -803,9 +826,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
               transform: `scale(${zoomLevel}) translate(${pan.x / zoomLevel}px, ${pan.y / zoomLevel}px)`,
             }}
           >
-            <img
+            <SareeImage
               src={displayImageUrl}
               alt={currentDesign.title}
+              designName={currentDesign.title}
+              colorHex={currentDesign.currentColor?.hex}
               referrerPolicy="no-referrer"
               className={`w-full h-full object-cover transition-opacity duration-200 ${
                 isProcessing ? 'opacity-60 blur-xs' : 'opacity-100'

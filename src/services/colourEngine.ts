@@ -159,16 +159,30 @@ export async function loadOriginalImage(src: string): Promise<{ img: HTMLImageEl
   }
 
   const img = new Image();
-  img.crossOrigin = 'anonymous';
+  if (src.startsWith('http://') || src.startsWith('https://')) {
+    try {
+      if (new URL(src).origin !== window.location.origin) {
+        img.crossOrigin = 'anonymous';
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
   await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve();
+    img.onload = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        resolve();
+      } else {
+        reject(new Error('Image decoded with zero dimensions'));
+      }
+    };
     img.onerror = (e) => reject(new Error('Failed to load image: ' + String(e)));
     img.src = src;
   });
 
   const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth || 538;
-  canvas.height = img.naturalHeight || 648;
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('Could not get canvas 2D context');
 
